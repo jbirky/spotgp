@@ -91,6 +91,54 @@ def _kernel_eval_edgeon(theta_arr, lag_flat, harmonics,
     return sigma_k ** 2 * R * jnp.sum(terms, axis=1)
 
 
+@partial(jax.jit, static_argnames=("per_order",))
+def _latitude_sum(lag_flat, w0, cn_sq, weights, harm_ns, harm_w,
+                  per_order=False):
+    """
+    Weighted sum over the latitude nodes of the rotational harmonic series,
+    ``sum_l weights_l sum_n harm_w_n cn_sq_ln cos(n w0_l tau)``.
+
+    The latitudes are accumulated one at a time with ``lax.scan``, so that
+    only one lag-sized buffer is live: O(M) memory, instead of the
+    O(n_lat * M) of evaluating all latitudes at once.  ``jax.checkpoint``
+    makes reverse-mode autodiff recompute each latitude's contribution rather
+    than store it, which keeps gradients O(M) too.  The function is jitted at
+    module level, rather than being a closure inside ``_kernel_eval``, so that
+    eager callers (the GPSolver build and predict) compile the scan once per
+    lag shape instead of on every call.
+
+    Parameters
+    ----------
+    lag_flat : jnp.ndarray, shape (M,)
+    w0 : jnp.ndarray, shape (n_lat,)
+        Angular rotation frequency at each latitude node.
+    cn_sq : jnp.ndarray, shape (n_lat, n_orders)
+        |c_n|^2 at each latitude node, aligned with ``harm_ns``.
+    weights : jnp.ndarray, shape (n_lat,)
+        Quadrature weights (times any latitude weighting).
+    harm_ns, harm_w : jnp.ndarray, shape (n_orders,)
+        Harmonic orders and their series weights (see ``_harmonic_basis``).
+    per_order : bool
+        If True, keep the harmonic axis instead of summing over it.
+
+    Returns
+    -------
+    K : jnp.ndarray, shape (M,), or (M, n_orders) when ``per_order``.
+    """
+    def accumulate(K_acc, node):
+        w0_l, cn_sq_l, weight_l = node
+        terms = cn_sq_l * harm_w * jnp.cos(harm_ns * w0_l * lag_flat[:, None])
+        contribution = terms if per_order else jnp.sum(terms, axis=1)
+        return K_acc + weight_l * contribution, None
+
+    shape = (lag_flat.shape + harm_ns.shape if per_order
+             else lag_flat.shape)
+    dtype = jnp.result_type(lag_flat, w0, cn_sq, weights, harm_w)
+    K, _ = jax.lax.scan(jax.checkpoint(accumulate), jnp.zeros(shape, dtype),
+                        (w0, cn_sq, weights))
+    return K
+
+
 def _kernel_eval(theta_arr, lag_flat, harmonics, n_lat, lat_range,
                   quad_nodes=None, quad_weights=None,
                   r_gamma_func=None,
@@ -106,8 +154,8 @@ def _kernel_eval(theta_arr, lag_flat, harmonics, n_lat, lat_range,
     (for prediction / covariance) call this function, ensuring consistent
     normalization and identical numerical results.
 
-    Uses ``jax.vmap`` over the latitude grid so that all latitudes are
-    processed in parallel.
+    Sums over the latitude grid with ``jax.lax.scan``, one latitude at a
+    time, so peak memory is O(M) rather than O(n_lat * M).
 
     When ``edgeon_cn_sq`` is not None, delegates to the fast edge-on
     path that skips all latitude quadrature.
@@ -193,15 +241,9 @@ def _kernel_eval(theta_arr, lag_flat, harmonics, n_lat, lat_range,
                 lambda n: _cn_general_jax(n, inc, phi))(harm_ns) ** 2
         )(phi_grid)
 
-    def _lat_contribution(phi, cn_sq):
-        w0 = 2 * jnp.pi * (1 - kappa * jnp.sin(phi) ** 2) / peq
-        terms = cn_sq * harm_w * jnp.cos(harm_ns * w0 * lag_flat[:, None])
-        return terms if per_order else jnp.sum(terms, axis=1)
-
-    all_contribs = jax.vmap(_lat_contribution)(phi_grid, cn_sq_all)
-
-    lat_w = weights[:, None, None] if per_order else weights[:, None]
-    K = jnp.sum(lat_w * all_contribs, axis=0) / norm
+    w0 = 2 * jnp.pi * (1 - kappa * jnp.sin(phi_grid) ** 2) / peq
+    K = _latitude_sum(lag_flat, w0, cn_sq_all, weights, harm_ns, harm_w,
+                      per_order=per_order) / norm
 
     K = (R[:, None] if per_order else R) * K * sigma_k ** 2
     return K
