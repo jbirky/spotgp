@@ -71,6 +71,7 @@ Built-in envelopes:
 | `SkewedGaussianEnvelope` | `sigma_sn`, `n_sn` | Skew-normal shape |
 | `ExponentialEnvelope` | `tau_spot` | Analytic `Gamma_hat`, `R_Gamma` |
 | `ExponentialPlateauEnvelope` | `tau_em`, `tau_plat`, `tau_dec` | Exponential rise, plateau and exponential decay of the spot radius (Birky et al. three-parameter profile); analytic `Gamma_hat` and `R_Gamma` |
+| `SplitNormalPlateauEnvelope` | `sigma_em`, `tau_plat`, `sigma_dec` | Gaussian rise, plateau and Gaussian decay of `Gamma`; smooth, and close to the skew-normal for `tau_plat = 0`; analytic `Gamma_hat` and `R_Gamma` |
 
 #### `visibility.py` — Stellar visibility function
 

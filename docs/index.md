@@ -14,8 +14,26 @@ Bug reports, feature requests, and usage questions are welcome on the
 [GitHub issue tracker](https://github.com/jbirky/spotgp/issues); see the
 [contributing guide](https://github.com/jbirky/spotgp/blob/main/CONTRIBUTING.md)
 for development setup, running the tests, and the pull-request process. `spotgp`
-is released under the MIT licence. A paper describing the software and its
-companion derivation paper are in preparation; citation metadata is kept in
+is released under the MIT license.
+
+## Citation
+
+If you use `spotgp` in your research, please cite
+[Birky, Agol & Barnes (2026)](https://arxiv.org/abs/2612.08333):
+
+```bibtex
+@misc{birky2026_spotgp,
+      title={Physically Motivated Gaussian Processes for Stellar Variability I: A Starspot Kernel with Differential Rotation},
+      author={Jessica Birky and Eric Agol and Rory Barnes},
+      year={2026},
+      eprint={2612.08333},
+      archivePrefix={arXiv},
+      primaryClass={astro-ph.SR},
+      url={https://arxiv.org/abs/2612.08333},
+}
+```
+
+A paper describing the software is in preparation; citation metadata is kept in
 [CITATION.cff](https://github.com/jbirky/spotgp/blob/main/CITATION.cff).
 
 <br>

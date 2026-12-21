@@ -99,6 +99,21 @@ JAX_PLATFORMS=cpu pytest tests/
 Bug reports and feature requests are welcome on the
 [issue tracker](https://github.com/jbirky/spotgp/issues); see
 [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and the
-pull-request process. If you use `spotgp` in your research, please cite it using
-the metadata in [CITATION.cff](CITATION.cff). `spotgp` is released under the MIT
-licence (see [LICENSE](LICENSE)).
+pull-request process. `spotgp` is released under the MIT license (see
+[LICENSE](LICENSE)).
+
+If you use `spotgp` in your research, please cite
+[Birky, Agol & Barnes (2026)](https://arxiv.org/abs/2612.08333) (metadata is also
+in [CITATION.cff](CITATION.cff)):
+
+```bibtex
+@misc{birky2026_spotgp,
+      title={Physically Motivated Gaussian Processes for Stellar Variability I: A Starspot Kernel with Differential Rotation},
+      author={Jessica Birky and Eric Agol and Rory Barnes},
+      year={2026},
+      eprint={2612.08333},
+      archivePrefix={arXiv},
+      primaryClass={astro-ph.SR},
+      url={https://arxiv.org/abs/2612.08333},
+}
+```

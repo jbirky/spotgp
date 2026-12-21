@@ -42,7 +42,7 @@ authors:
 # Once the JOSS paper is accepted, replace this block with the JOSS entry
 # (type: article, journal: Journal of Open Source Software, doi: 10.21105/joss.XXXXX).
 preferred-citation:
-  type: article
+  type: generic
   title: "Physically Motivated Gaussian Processes for Stellar Variability I: A Starspot Kernel with Differential Rotation"
   authors:
     - family-names: Birky
@@ -51,7 +51,9 @@ preferred-citation:
       given-names: Eric
     - family-names: Barnes
       given-names: Rory
-    - family-names: Davenport
-      given-names: James R. A.
   year: 2026
-  notes: "in preparation"
+  url: "https://arxiv.org/abs/2612.08333"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.08333"
+      description: "arXiv preprint (astro-ph.SR)"
