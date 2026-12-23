@@ -15,7 +15,8 @@ __all__ = ["PGModelVis"]
 # ---------------------------------------------------------------------------
 
 ROTATION_KEYS = {"peq", "kappa", "inc"}
-ENVELOPE_KEYS = {"lspot", "tau_spot", "tau_em", "tau_dec", "tau_plat", "sigma_sn", "n_sn"}
+ENVELOPE_KEYS = {"lspot", "tau_spot", "tau_em", "tau_dec", "tau_plat", "sigma_em", "sigma_dec",
+                 "t_rec", "a_rec", "sigma_sn", "n_sn"}
 LATITUDE_KEYS = {"lat_min", "lat_max"}
 AMPLITUDE_KEYS = {"sigma_k", "nspot_rate", "fspot", "alpha_max", "nspot"}
 MULTIBAND_KEYS = {"T_spot"}
@@ -34,6 +35,10 @@ PARAM_LABELS = {
     "tau_em":     r"$\tau_{\rm em}$",
     "tau_dec":    r"$\tau_{\rm dec}$",
     "tau_plat":   r"$\tau_{\rm plat}$",
+    "sigma_em":   r"$\sigma_{\rm em}$",
+    "sigma_dec":  r"$\sigma_{\rm dec}$",
+    "t_rec":      r"$t_{\rm rec}$",
+    "a_rec":      r"$a_{\rm rec}$",
     "sigma_sn":   r"$\sigma_{\rm sn}$",
     "n_sn":       r"$n_{\rm sn}$",
     "sigma_k":    r"$\sigma_k$",
@@ -57,7 +62,11 @@ PARAM_DESCRIPTIONS = {
     "tau_spot":   "spot rise/decay timescale [days]",
     "tau_em":     "spot emergence timescale [days]",
     "tau_dec":    "spot decay timescale [days]",
-    "tau_plat":   "spot plateau duration (exponential envelope) [days]",
+    "tau_plat":   "spot plateau duration [days]",
+    "sigma_em":   "Gaussian width of the spot rise [days]",
+    "sigma_dec":  "Gaussian width of the spot decay [days]",
+    "t_rec":      "time between a spot's re-emergences at one longitude [days]",
+    "a_rec":      "area of each re-emergence relative to the previous one",
     "sigma_sn":   "skew-normal width [days]",
     "n_sn":       "skew-normal skewness",
     "sigma_k":    "kernel amplitude",

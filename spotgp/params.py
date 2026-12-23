@@ -284,10 +284,9 @@ register_envelope(EnvelopeSpec(
     description=(
         "Skew-normal: sigma_sn (scale [days]) + n_sn (skewness, dimensionless). "
         "Eq. (1) of Baranyi et al. (2021) A&A 653, A59. "
-        "n_sn < 0: rapid rise / slow decay; "
-        "n_sn > 0: slow rise / rapid decay; "
-        "n_sn = 0: Gaussian envelope. "
-        "lspot is required by the base schema but unused; set to 0."
+        "n_sn > 0: rapid rise / slow decay; "
+        "n_sn < 0: slow rise / rapid decay; "
+        "n_sn = 0: Gaussian envelope. No lspot (no plateau)."
     ),
 ))
 

@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import jax
 import jax.numpy as jnp
 
 from spotgp.envelope import (
@@ -9,6 +10,8 @@ from spotgp.envelope import (
     TrapezoidAsymmetricEnvelope,
     SkewedGaussianEnvelope,
     ExponentialEnvelope,
+    compute_R_Gamma_numerical,
+    _skew_normal_envelope_func,
 )
 
 
@@ -47,11 +50,62 @@ class TestSkewedGaussianEnvelopeAdvanced:
         R = env.R_Gamma(lags)
         assert R.shape == (50,)
 
+    def test_param_dict_has_no_lspot(self):
+        """lspot does not enter Gamma or R_Gamma, so it is not a parameter
+        (it used to be sampled as a flat extra dimension)."""
+        env = SkewedGaussianEnvelope(sigma_sn=2.0, n_sn=-3.0)
+        assert tuple(env.param_dict) == ("sigma_sn", "n_sn")
+        # still accepted, so models saved with an lspot attribute load
+        old = SkewedGaussianEnvelope(sigma_sn=2.0, n_sn=-3.0, lspot=7.0)
+        assert tuple(old.param_dict) == ("sigma_sn", "n_sn")
+
     def test_R_Gamma_decays(self):
         env = SkewedGaussianEnvelope(sigma_sn=2.0, n_sn=-3.0)
         R0 = float(env.R_Gamma(jnp.array([0.0]))[0])
         R10 = float(env.R_Gamma(jnp.array([10.0]))[0])
         assert R0 > R10
+
+    @pytest.mark.parametrize("sigma_sn, n_sn", [
+        (2.0, -3.0), (5.0, -3.0), (2.0, 4.0), (3.5, 0.0), (1.0, 0.2),
+        (4.0, 60.0)])
+    def test_r_gamma_jax_follows_theta(self, sigma_sn, n_sn):
+        """R_Gamma comes from theta, not from the instance's own values."""
+        env = SkewedGaussianEnvelope(sigma_sn=2.0, n_sn=-3.0)
+        lags, want = compute_R_Gamma_numerical(
+            _skew_normal_envelope_func(sigma_sn, n_sn), tau_ref=sigma_sn,
+            n_grid=16384)
+        got = env.r_gamma_jax(jnp.array([sigma_sn, n_sn, 0.0]), lags)
+        np.testing.assert_allclose(got, want, rtol=0, atol=2e-5 * want[0])
+        at_theta = SkewedGaussianEnvelope(sigma_sn=sigma_sn, n_sn=n_sn)
+        np.testing.assert_allclose(at_theta.R_Gamma(lags), got, rtol=1e-12)
+
+    @pytest.mark.parametrize("n_sn", [-3.0, 0.0, 0.5, 8.0])
+    def test_r_gamma_jax_gradients(self, n_sn):
+        """First and second derivatives against central differences."""
+        env = SkewedGaussianEnvelope(sigma_sn=2.0, n_sn=-3.0)
+        lags = jnp.linspace(0, 12, 25)
+        f = lambda th: env.r_gamma_jax(th, lags)
+        theta = jnp.array([2.5, n_sn, 0.0])
+        jac, hess = jax.jacfwd(f), jax.jacfwd(jax.jacfwd(f))
+        np.testing.assert_allclose(jax.jacrev(f)(theta), jac(theta), atol=1e-12)
+        for i in range(2):
+            e = jnp.zeros(3).at[i].set(1e-4)
+            np.testing.assert_allclose(
+                jac(theta)[:, i], (f(theta + e) - f(theta - e)) / 2e-4, atol=1e-6)
+            np.testing.assert_allclose(
+                hess(theta)[:, :, i], (jac(theta + e) - jac(theta - e)) / 2e-4,
+                atol=1e-6)
+        assert np.abs(jac(theta)[:, 0]).max() > 0.1
+
+    def test_sign_of_skewness(self):
+        """n_sn > 0 rises faster than it decays; n_sn < 0 is the reverse."""
+        t = np.linspace(-10, 10, 4001)
+        for n_sn in (4.0, -4.0):
+            g = np.array(SkewedGaussianEnvelope(2.0, n_sn).Gamma(t))
+            above = t[g > 0.1]
+            rise = t[g.argmax()] - above[0]
+            decay = above[-1] - t[g.argmax()]
+            assert (decay > 2 * rise) if n_sn > 0 else (rise > 2 * decay)
 
     def test_gaussian_case(self):
         """n_sn=0 gives a Gaussian envelope."""

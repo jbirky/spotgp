@@ -16,7 +16,7 @@ from .distributions import (
 from .envelope import (
     EnvelopeFunction, TrapezoidSymmetricEnvelope, TrapezoidAsymmetricEnvelope,
     SkewedGaussianEnvelope, ExponentialEnvelope, ExponentialAsymmetricEnvelope,
-    ExponentialPlateauEnvelope, LogisticPlateauEnvelope, ModulatedGammaEnvelope, DoubleTrapezoidEnvelope,
+    ExponentialPlateauEnvelope, SplitNormalPlateauEnvelope, RecurringSplitNormalEnvelope, LogisticPlateauEnvelope, ModulatedGammaEnvelope, DoubleTrapezoidEnvelope,
     DoubleTrapezoidAsymmetricEnvelope, TripleTrapezoidAsymmetricEnvelope,
     compute_R_Gamma_numerical,
 )
@@ -69,7 +69,7 @@ __all__ = [
     # envelope
     "EnvelopeFunction", "TrapezoidSymmetricEnvelope", "TrapezoidAsymmetricEnvelope",
     "SkewedGaussianEnvelope", "ExponentialEnvelope", "ExponentialAsymmetricEnvelope",
-    "ExponentialPlateauEnvelope", "LogisticPlateauEnvelope", "ModulatedGammaEnvelope", "DoubleTrapezoidEnvelope",
+    "ExponentialPlateauEnvelope", "SplitNormalPlateauEnvelope", "RecurringSplitNormalEnvelope", "LogisticPlateauEnvelope", "ModulatedGammaEnvelope", "DoubleTrapezoidEnvelope",
     "DoubleTrapezoidAsymmetricEnvelope", "TripleTrapezoidAsymmetricEnvelope",
     "compute_R_Gamma_numerical",
     # latitude

@@ -12,6 +12,8 @@ from .envelope import (
     SkewedGaussianEnvelope,
     ExponentialEnvelope,
     ExponentialPlateauEnvelope,
+    SplitNormalPlateauEnvelope,
+    RecurringSplitNormalEnvelope,
     compute_R_Gamma_numerical,
     _R_Gamma_symmetric,
 )
@@ -328,6 +330,18 @@ class AnalyticKernel:
             self.envelope_type = "exponential_plateau"
             self.tau_em  = self.envelope.tau_em
             self.tau_dec = self.envelope.tau_dec
+            self.asymmetric = self.tau_em != self.tau_dec
+
+        elif isinstance(self.envelope, RecurringSplitNormalEnvelope):
+            self.envelope_type = "recurring_split_normal"
+            self.tau_em  = self.envelope.sigma_em
+            self.tau_dec = self.envelope.sigma_dec
+            self.asymmetric = self.tau_em != self.tau_dec
+
+        elif isinstance(self.envelope, SplitNormalPlateauEnvelope):
+            self.envelope_type = "split_normal_plateau"
+            self.tau_em  = self.envelope.sigma_em
+            self.tau_dec = self.envelope.sigma_dec
             self.asymmetric = self.tau_em != self.tau_dec
 
         elif isinstance(self.envelope, ExponentialEnvelope):

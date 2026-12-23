@@ -29,7 +29,8 @@ def _get_class_registry():
         TrapezoidSymmetricEnvelope, TrapezoidAsymmetricEnvelope,
         SkewedGaussianEnvelope, ExponentialEnvelope,
         ExponentialAsymmetricEnvelope, ExponentialPlateauEnvelope,
-        LogisticPlateauEnvelope, DoubleTrapezoidEnvelope,
+        SplitNormalPlateauEnvelope, RecurringSplitNormalEnvelope, LogisticPlateauEnvelope,
+        DoubleTrapezoidEnvelope,
         DoubleTrapezoidAsymmetricEnvelope,
         TripleTrapezoidAsymmetricEnvelope,
     )
@@ -50,6 +51,8 @@ def _get_class_registry():
         "ExponentialEnvelope": ExponentialEnvelope,
         "ExponentialAsymmetricEnvelope": ExponentialAsymmetricEnvelope,
         "ExponentialPlateauEnvelope": ExponentialPlateauEnvelope,
+        "SplitNormalPlateauEnvelope": SplitNormalPlateauEnvelope,
+        "RecurringSplitNormalEnvelope": RecurringSplitNormalEnvelope,
         "LogisticPlateauEnvelope": LogisticPlateauEnvelope,
         "DoubleTrapezoidEnvelope": DoubleTrapezoidEnvelope,
         "DoubleTrapezoidAsymmetricEnvelope": DoubleTrapezoidAsymmetricEnvelope,

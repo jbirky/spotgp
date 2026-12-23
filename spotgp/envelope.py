@@ -32,6 +32,7 @@ __all__ = [
     "ExponentialEnvelope",
     "ExponentialAsymmetricEnvelope",
     "ExponentialPlateauEnvelope",
+    "SplitNormalPlateauEnvelope",
     "LogisticPlateauEnvelope",
     "ModulatedGammaEnvelope",
     # low-level helpers (re-exported for backward compat with analytic_kernel)
@@ -410,8 +411,8 @@ def _skew_normal_envelope_func(sigma_sn, n_sn):
     Implements Eq. (1) of Baranyi et al. (2021) A&A 653, A59:
         Gamma(t) ∝ exp(-t²/(2σ²)) · (1 + erf(n·t / (σ·√2)))
 
-    n_sn < 0: rapid rise / slow decay.
-    n_sn > 0: slow rise / rapid decay.
+    n_sn > 0: rapid rise / slow decay.
+    n_sn < 0: slow rise / rapid decay.
     n_sn = 0: symmetric Gaussian envelope.
     """
     from scipy.special import erf as _scipy_erf
@@ -426,6 +427,75 @@ def _skew_normal_envelope_func(sigma_sn, n_sn):
         return env / peak if peak > 0.0 else env
 
     return _f
+
+
+def _skew_normal_peak(n_sn):
+    """
+    Maximum over z of exp(-z²/2) · (1 + erf(n·z/√2)).
+
+    Newton's method on the log of the function, which is concave.  Started
+    from z = 0 it approaches the maximum from one side, so it cannot
+    overshoot.  The last two steps are differentiated, which gives exact
+    first and second derivatives without storing the iteration.
+    """
+    def step(z, n):
+        x = n * z
+        mills = (jnp.sqrt(2.0 / jnp.pi) * jnp.exp(-x ** 2 / 2.0)
+                 / (1.0 + jax.scipy.special.erf(x / jnp.sqrt(2.0))))
+        return z + (n * mills - z) / (1.0 + n ** 2 * mills * (x + mills))
+
+    n0 = jax.lax.stop_gradient(n_sn)
+    z = jax.lax.fori_loop(0, 30, lambda _, z: step(z, n0), jnp.zeros_like(n0))
+    z = step(step(z, n_sn), n_sn)
+    return (jnp.exp(-z ** 2 / 2.0)
+            * (1.0 + jax.scipy.special.erf(n_sn * z / jnp.sqrt(2.0))))
+
+
+# Gauss-Legendre nodes and weights on [0, 1] for Owen's T below.  With its
+# second argument <= 1, 12 nodes reach machine precision for any skewness.
+_OWENS_T_NODES, _OWENS_T_WEIGHTS = np.polynomial.legendre.leggauss(12)
+_OWENS_T_NODES = (_OWENS_T_NODES + 1.0) / 2.0
+_OWENS_T_WEIGHTS = _OWENS_T_WEIGHTS / 2.0
+
+
+@jax.jit
+def _R_Gamma_skew_normal(lag, sigma_sn, n_sn):
+    """
+    Closed-form R_Gamma of the skew-normal envelope (peak Gamma = 1).
+
+    With l = lag / sigma_sn, a = √(1 + n²), h = n·l / √(4 + 2n²) and Owen's T,
+
+        R_Gamma = 8√π · sigma_sn · exp(-l²/4) · T(h, a) / peak²,
+
+    where ``peak`` is the maximum of exp(-z²/2)(1 + erf(n·z/√2)).  T is
+    evaluated through
+
+        T(h, a) = [1 - erf(h/√2) erf(a·h/√2)] / 4 - T(a·h, 1/a).
+
+    The quadrature nodes are summed one at a time, with ``jax.checkpoint``,
+    so memory stays O(lag.size) for values and gradients (see
+    ``analytic_kernel._latitude_sum``).
+    """
+    sigma_sn = jnp.asarray(sigma_sn, dtype=float)
+    n_sn = jnp.asarray(n_sn, dtype=float)
+    ell = jnp.asarray(lag, dtype=float) / sigma_sn
+    a = jnp.sqrt(1.0 + n_sn ** 2)
+    h = n_sn * ell / jnp.sqrt(4.0 + 2.0 * n_sn ** 2)
+    angle = jnp.arctan(1.0 / a)
+
+    def accumulate(total, node):
+        x, w = node
+        sec2 = 1.0 / jnp.cos(angle * x) ** 2
+        return total + w * jnp.exp(-0.5 * (a * h) ** 2 * sec2), None
+
+    total, _ = jax.lax.scan(
+        jax.checkpoint(accumulate), jnp.zeros_like(ell),
+        (jnp.asarray(_OWENS_T_NODES), jnp.asarray(_OWENS_T_WEIGHTS)))
+    erf = jax.scipy.special.erf
+    owens_t = ((1.0 - erf(h / jnp.sqrt(2.0)) * erf(a * h / jnp.sqrt(2.0))) / 4.0
+               - angle * total / (2.0 * jnp.pi))
+    return (8.0 * jnp.sqrt(jnp.pi) * sigma_sn * jnp.exp(-ell ** 2 / 4.0)
+            * owens_t / _skew_normal_peak(n_sn) ** 2)
 
 
 # ── Abstract base class ─────────────────────────────────────────────────────
@@ -1233,10 +1303,12 @@ class SkewedGaussianEnvelope(EnvelopeFunction):
     sigma_sn : float
         Scale parameter [days].
     n_sn : float
-        Skewness (dimensionless). n_sn < 0: rapid rise / slow decay;
-        n_sn > 0: slow rise / rapid decay; n_sn = 0: Gaussian.
+        Skewness (dimensionless). n_sn > 0: rapid rise / slow decay;
+        n_sn < 0: slow rise / rapid decay; n_sn = 0: Gaussian.
     lspot : float, optional
-        Unused (required by base schema); set to 0 (default).
+        Unused: it does not enter Gamma or R_Gamma and is not in
+        ``param_dict``, so it is never sampled.  Accepted so that models
+        saved with an ``lspot`` attribute still load.
     """
 
     def __init__(self, sigma_sn: float, n_sn: float, lspot: float = 0.0):
@@ -1287,7 +1359,6 @@ class SkewedGaussianEnvelope(EnvelopeFunction):
         return {
             "sigma_sn": self._sigma_sn,
             "n_sn": self._n_sn,
-            "lspot": self._lspot,
         }
 
     def Gamma(self, t):
@@ -1306,11 +1377,11 @@ class SkewedGaussianEnvelope(EnvelopeFunction):
         return jnp.interp(jnp.abs(omega), self._Gh_omega_grid, self._Gh_sq_vals)
 
     def R_Gamma(self, lag):
-        lag_abs = jnp.abs(jnp.asarray(lag, dtype=float).ravel())
-        return jnp.interp(lag_abs, self._R_lag_grid, self._R_vals)
+        return _R_Gamma_skew_normal(
+            jnp.asarray(lag, dtype=float).ravel(), self._sigma_sn, self._n_sn)
 
     def r_gamma_jax(self, theta_env, lag):
-        return jnp.interp(jnp.abs(lag), self._R_lag_grid, self._R_vals)
+        return _R_Gamma_skew_normal(lag, theta_env[0], theta_env[1])
 
     def support_from_bounds(self, upper_fn):
         """
@@ -1730,6 +1801,403 @@ class ExponentialPlateauEnvelope(EnvelopeFunction):
             (tp - lag + he + hd + tails, lag <= tp),
             (he * sp.exp(-x / he) + hd * sp.exp(-x / hd) + cross + tails, True),
         )
+
+
+# ── Split-normal plateau JAX helpers ─────────────────────────────────────────
+
+# Rybicki's sampling series for Dawson's function; h = 0.25 with |n| <= 27
+# reaches machine precision.
+_DAWSON_H = 0.25
+_DAWSON_N = np.arange(-27, 28, 2)
+
+
+def _dawson(x):
+    """
+    Dawson's function exp(-x²) ∫_0^x exp(t²) dt.
+
+    ``jax.scipy.special.dawsn`` is missing from older JAX releases.
+    """
+    x = jnp.asarray(x, dtype=float)[..., None]
+    n0 = 2.0 * jnp.round(x / (2.0 * _DAWSON_H))
+    z = x - n0 * _DAWSON_H
+    return jnp.sum(jnp.exp(-(z - _DAWSON_N * _DAWSON_H) ** 2)
+                   / (n0 + _DAWSON_N), axis=-1) / jnp.sqrt(jnp.pi)
+
+
+@jax.jit
+def _split_normal_Gamma_hat(omega, sigma_em, tau_plat, sigma_dec):
+    """
+    Cosine and sine transforms of Gamma(t) with the plateau on [0, tau_plat],
+    so that Gamma_hat = cosine - i sine.
+
+    A half Gaussian of width s contributes A = s √(π/2) exp(-s²ω²/2) to the
+    cosine part and B = √2 s F(sω/√2) to the sine part (F: Dawson's function).
+    """
+    w = jnp.asarray(omega, dtype=float)
+
+    def half(s):
+        return (s * jnp.sqrt(jnp.pi / 2.0) * jnp.exp(-0.5 * (s * w) ** 2),
+                jnp.sqrt(2.0) * s * _dawson(s * w / jnp.sqrt(2.0)))
+
+    (a_em, b_em), (a_dec, b_dec) = half(sigma_em), half(sigma_dec)
+    s, c = jnp.sin(w * tau_plat), jnp.cos(w * tau_plat)
+    sin_over_w = tau_plat * jnp.sinc(w * tau_plat / jnp.pi)
+    # (1 - cos(w tau_plat)) / w, without cancellation
+    one_minus_cos_over_w = (0.5 * w * tau_plat ** 2
+                            * jnp.sinc(w * tau_plat / (2.0 * jnp.pi)) ** 2)
+    return (a_em + sin_over_w + c * a_dec - s * b_dec,
+            -b_em + one_minus_cos_over_w + s * a_dec + c * b_dec)
+
+
+@jax.jit
+def _split_normal_R_Gamma(lag, sigma_em, tau_plat, sigma_dec):
+    """
+    Autocorrelation R_Gamma(lag) of the split-normal plateau envelope.
+
+    With x = max(lag - tau_plat, 0) and S² = sigma_em² + sigma_dec², the pairs
+    of segments that overlap at a given lag contribute
+
+      plateau, plateau:  max(tau_plat - lag, 0)
+      side, same side:   (√π/2) s exp(-lag²/4s²) erfc(lag/2s)
+      side, plateau:     √(π/2) s [erf(lag/√2s) - erf(x/√2s)]
+      rise, decay:       √(π/2) (sigma_em sigma_dec / S) exp(-x²/2S²)
+                         · [erf(x sigma_dec / √2 sigma_em S)
+                            + erf(x sigma_em / √2 sigma_dec S)]
+
+    for s = sigma_em and sigma_dec.
+    R_Gamma(0) = tau_plat + (√π/2)(sigma_em + sigma_dec).
+    """
+    erf, erfc = jax.scipy.special.erf, jax.scipy.special.erfc
+    lag = jnp.abs(jnp.asarray(lag, dtype=float))
+    x = jnp.maximum(lag - tau_plat, 0.0)
+    root2 = jnp.sqrt(2.0)
+    R = jnp.maximum(tau_plat - lag, 0.0)
+    for s in (sigma_em, sigma_dec):
+        R = R + s * jnp.sqrt(jnp.pi) / 2.0 * (
+            jnp.exp(-(lag / (2.0 * s)) ** 2) * erfc(lag / (2.0 * s))
+            + root2 * (erf(lag / (root2 * s)) - erf(x / (root2 * s))))
+    S = jnp.hypot(sigma_em, sigma_dec)
+    return R + (jnp.sqrt(jnp.pi / 2.0) * sigma_em * sigma_dec / S
+                * jnp.exp(-0.5 * (x / S) ** 2)
+                * (erf(x * sigma_dec / (root2 * sigma_em * S))
+                   + erf(x * sigma_em / (root2 * sigma_dec * S))))
+
+
+class SplitNormalPlateauEnvelope(EnvelopeFunction):
+    r"""
+    Gaussian rise, a plateau, and a Gaussian decay of a different width.
+
+        Gamma(t) = exp(-(t - t1)² / (2 sigma_em²))     t < t1
+                 = 1                                   t1 <= t <= t2 = t1 + tau_plat
+                 = exp(-(t - t2)² / (2 sigma_dec²))    t > t2
+
+    The smooth counterpart of ``ExponentialPlateauEnvelope``: Gamma and its
+    first derivative are continuous.  For tau_plat = 0 it is the split normal,
+    which runs from a Gaussian (equal widths) to a half-normal (one width going
+    to 0), like ``SkewedGaussianEnvelope``.  ``Gamma(t)`` centres the plateau
+    on t = 0.
+
+    The widths are those of Gamma, as in ``SkewedGaussianEnvelope``.  The spot
+    radius alpha = sqrt(Gamma) has the same shape with widths √2 times larger.
+
+    A light curve depends on R_Gamma only, which is unchanged when sigma_em and
+    sigma_dec are swapped, so a fit needs sigma_em <= sigma_dec (or the reverse)
+    to have a single solution.
+
+    Analytic results: see ``_split_normal_R_Gamma`` and
+    ``_split_normal_Gamma_hat``.
+
+    Parameters
+    ----------
+    sigma_em : float
+        Width of the Gaussian rise of Gamma [days], > 0.
+    tau_plat : float
+        Plateau duration [days], >= 0.
+    sigma_dec : float
+        Width of the Gaussian decay of Gamma [days], > 0.
+    """
+
+    def __init__(self, sigma_em: float, tau_plat: float, sigma_dec: float):
+        if not (sigma_em > 0 and sigma_dec > 0 and tau_plat >= 0):
+            raise ValueError(
+                "SplitNormalPlateauEnvelope needs sigma_em > 0, sigma_dec > 0 "
+                f"and tau_plat >= 0; got sigma_em={sigma_em}, "
+                f"tau_plat={tau_plat}, sigma_dec={sigma_dec}")
+        self._sigma_em = float(sigma_em)
+        self._tau_plat = float(tau_plat)
+        self._sigma_dec = float(sigma_dec)
+
+    @property
+    def tau_spot(self) -> float:
+        """Effective timescale: the larger of the two widths."""
+        return max(self._sigma_em, self._sigma_dec)
+
+    @property
+    def sigma_em(self) -> float:
+        return self._sigma_em
+
+    @property
+    def tau_plat(self) -> float:
+        return self._tau_plat
+
+    @property
+    def sigma_dec(self) -> float:
+        return self._sigma_dec
+
+    @property
+    def lspot(self) -> float:
+        """Plateau duration [days] (tau_plat)."""
+        return self._tau_plat
+
+    @property
+    def param_dict(self) -> dict:
+        return {"sigma_em": self._sigma_em, "tau_plat": self._tau_plat,
+                "sigma_dec": self._sigma_dec}
+
+    def Gamma(self, t):
+        t = jnp.asarray(t, dtype=float)
+        half = self._tau_plat / 2.0
+        rise = jnp.minimum(t + half, 0.0) / self._sigma_em
+        decay = jnp.maximum(t - half, 0.0) / self._sigma_dec
+        return jnp.exp(-0.5 * (rise ** 2 + decay ** 2))
+
+    def Gamma_hat_sq(self, omega):
+        re, im = _split_normal_Gamma_hat(
+            omega, self._sigma_em, self._tau_plat, self._sigma_dec)
+        return re ** 2 + im ** 2
+
+    def Gamma_hat(self, omega):
+        """``|FT[Gamma]|(omega)`` (the transform is complex unless the envelope is even)."""
+        return jnp.sqrt(self.Gamma_hat_sq(omega))
+
+    def R_Gamma(self, lag):
+        return _split_normal_R_Gamma(
+            lag, self._sigma_em, self._tau_plat, self._sigma_dec)
+
+    def r_gamma_jax(self, theta_env, lag):
+        return _split_normal_R_Gamma(lag, theta_env[0], theta_env[1], theta_env[2])
+
+    def support_from_bounds(self, upper_fn):
+        return (upper_fn("tau_plat", self._tau_plat)
+                + 4.0 * np.hypot(upper_fn("sigma_em", self._sigma_em),
+                                 upper_fn("sigma_dec", self._sigma_dec)))
+
+    def kernel_support(self) -> float:
+        """Plateau plus four widths of the rise-decay overlap, exp(-8) of its peak."""
+        return self._tau_plat + 4.0 * float(np.hypot(self._sigma_em, self._sigma_dec))
+
+
+# ── Recurring split-normal JAX helpers ───────────────────────────────────────
+
+def _split_normal_gamma(t, sigma_em, tau_plat, sigma_dec):
+    """Split-normal plateau envelope with the plateau centred on t = 0."""
+    half = tau_plat / 2.0
+    rise = jnp.minimum(t + half, 0.0) / sigma_em
+    decay = jnp.maximum(t - half, 0.0) / sigma_dec
+    return jnp.exp(-0.5 * (rise ** 2 + decay ** 2))
+
+
+def _recurrence_weights(a_rec, n_gen):
+    """
+    Weights c_d of the generation pairs d = k' - k apart, d = 0 .. n_gen - 1:
+
+        c_d = sum_{k=0}^{n_gen-1-d} a^k a^(k+d) = a^d sum_{j=0}^{n_gen-1-d} a^(2j).
+
+    Written as a sum (n_gen is static) so a_rec = 1 needs no special case.
+    """
+    return [a_rec ** d * sum(a_rec ** (2 * j) for j in range(n_gen - d))
+            for d in range(n_gen)]
+
+
+@partial(jax.jit, static_argnames=("n_gen",))
+def _recurring_split_normal_R_Gamma(lag, sigma_em, tau_plat, sigma_dec,
+                                    t_rec, a_rec, n_gen):
+    """
+    Autocorrelation of n_gen split-normal generations t_rec apart, generation
+    k scaled by a_rec^k:
+
+        R(lag) = c_0 R_sn(lag) + sum_{d=1}^{n_gen-1} c_d [R_sn(lag - d t_rec)
+                                                        + R_sn(lag + d t_rec)]
+
+    with R_sn the single split-normal autocorrelation and c_d from
+    ``_recurrence_weights``.
+    """
+    lag = jnp.abs(jnp.asarray(lag, dtype=float))
+    c = _recurrence_weights(a_rec, n_gen)
+    R = c[0] * _split_normal_R_Gamma(lag, sigma_em, tau_plat, sigma_dec)
+    for d in range(1, n_gen):
+        R = R + c[d] * (
+            _split_normal_R_Gamma(lag - d * t_rec, sigma_em, tau_plat, sigma_dec)
+            + _split_normal_R_Gamma(lag + d * t_rec, sigma_em, tau_plat, sigma_dec))
+    return R
+
+
+class RecurringSplitNormalEnvelope(EnvelopeFunction):
+    r"""
+    A spot that re-emerges at the same longitude: ``n_gen`` split-normal
+    generations, ``t_rec`` apart, each ``a_rec`` times the area of the one
+    before.
+
+    .. math::
+        \Gamma(t) = \sum_{k=0}^{N-1} a^k\,\Gamma_{\rm sn}(t - k\,t_{\rm rec})
+
+    where :math:`\Gamma_{\rm sn}` is ``SplitNormalPlateauEnvelope``
+    (``sigma_em``, ``tau_plat``, ``sigma_dec``).  The generations share one
+    longitude, so they stay in phase and their cross terms add to the
+    autocorrelation:
+
+    .. math::
+        R_\Gamma(\tau) = \sum_{d=-(N-1)}^{N-1} c_{|d|}\,
+                         R_{\rm sn}(\tau - d\,t_{\rm rec}),\qquad
+        c_d = a^d \sum_{j=0}^{N-1-d} a^{2j},
+
+    with :math:`R_{\rm sn}` the analytic split-normal autocorrelation.  It has
+    bumps at :math:`\tau = d\,t_{\rm rec}` whose heights fall as
+    :math:`c_d`.  The power spectrum is
+    :math:`|\hat\Gamma_{\rm sn}(\omega)|^2\,|\sum_k a^k e^{-i\omega k t_{\rm rec}}|^2`.
+
+    This is the split-normal counterpart of ``DoubleTrapezoidEnvelope``
+    (``n_gen = 2``, ``a_rec = 1``), with two differences: Gamma is the spot
+    area, as in ``SplitNormalPlateauEnvelope``, so the generations' areas add
+    before the autocorrelation is taken; and Gamma is not rescaled, so its
+    peak exceeds 1 where generations overlap (``t_rec`` shorter than about
+    ``tau_plat + 2 (sigma_em + sigma_dec)``).  ``sigma_k`` then counts spot
+    complexes (first emergences), each contributing all of its generations.
+
+    For many generations the weights approach :math:`c_d\propto a^{|d|}`,
+    the same as for a spot that re-emerges with probability ``a_rec`` after
+    each generation, so ``a_rec`` can also be read as a recurrence
+    probability.
+
+    ``Gamma(t)`` centres the train on t = 0: generation k has its plateau
+    centred on :math:`(k - (N-1)/2)\,t_{\rm rec}`.
+
+    Parameters
+    ----------
+    sigma_em : float
+        Width of the Gaussian rise of each generation [days], > 0.
+    tau_plat : float
+        Plateau duration of each generation [days], >= 0.
+    sigma_dec : float
+        Width of the Gaussian decay of each generation [days], > 0.
+    t_rec : float
+        Recurrence time, from one generation to the next (plateau start to
+        plateau start) [days], > 0.  The quiescent time between plateaus is
+        ``t_rec - tau_plat``.
+    a_rec : float, optional
+        Area of each generation relative to the previous one, in [0, 1].
+        Default 1 (equal generations); 0 leaves a single split normal.
+    n_gen : int, optional
+        Number of generations, >= 2 (default 2).  Fixed, not fitted; it sets
+        the kernel support, ``(n_gen - 1) t_rec`` plus one generation.
+    """
+
+    def __init__(self, sigma_em: float, tau_plat: float, sigma_dec: float,
+                 t_rec: float, a_rec: float = 1.0, n_gen: int = 2):
+        n = int(round(float(n_gen)))
+        if not (sigma_em > 0 and sigma_dec > 0 and tau_plat >= 0 and t_rec > 0
+                and 0.0 <= a_rec <= 1.0 and n >= 2 and n == float(n_gen)):
+            raise ValueError(
+                "RecurringSplitNormalEnvelope needs sigma_em > 0, sigma_dec > 0, "
+                "tau_plat >= 0, t_rec > 0, 0 <= a_rec <= 1 and an integer "
+                f"n_gen >= 2; got sigma_em={sigma_em}, tau_plat={tau_plat}, "
+                f"sigma_dec={sigma_dec}, t_rec={t_rec}, a_rec={a_rec}, "
+                f"n_gen={n_gen}")
+        self._sigma_em = float(sigma_em)
+        self._tau_plat = float(tau_plat)
+        self._sigma_dec = float(sigma_dec)
+        self._t_rec = float(t_rec)
+        self._a_rec = float(a_rec)
+        self._n_gen = n
+
+    @property
+    def tau_spot(self) -> float:
+        """Effective timescale of one generation: the larger of the two widths."""
+        return max(self._sigma_em, self._sigma_dec)
+
+    @property
+    def sigma_em(self) -> float:
+        return self._sigma_em
+
+    @property
+    def tau_plat(self) -> float:
+        return self._tau_plat
+
+    @property
+    def sigma_dec(self) -> float:
+        return self._sigma_dec
+
+    @property
+    def t_rec(self) -> float:
+        return self._t_rec
+
+    @property
+    def a_rec(self) -> float:
+        return self._a_rec
+
+    @property
+    def n_gen(self) -> int:
+        return self._n_gen
+
+    @property
+    def lspot(self) -> float:
+        """Plateau duration of one generation [days] (tau_plat)."""
+        return self._tau_plat
+
+    @property
+    def param_dict(self) -> dict:
+        return {"sigma_em": self._sigma_em, "tau_plat": self._tau_plat,
+                "sigma_dec": self._sigma_dec, "t_rec": self._t_rec,
+                "a_rec": self._a_rec}
+
+    @property
+    def io_attrs(self) -> dict:
+        """Constructor state beyond param_dict, saved by ``save_gp``."""
+        return {"n_gen": float(self._n_gen)}
+
+    def Gamma(self, t):
+        t = jnp.asarray(t, dtype=float)
+        mid = 0.5 * (self._n_gen - 1)
+        return sum(self._a_rec ** k * _split_normal_gamma(
+                       t - (k - mid) * self._t_rec,
+                       self._sigma_em, self._tau_plat, self._sigma_dec)
+                   for k in range(self._n_gen))
+
+    def Gamma_hat_sq(self, omega):
+        w = jnp.asarray(omega, dtype=float)
+        re, im = _split_normal_Gamma_hat(
+            w, self._sigma_em, self._tau_plat, self._sigma_dec)
+        k = np.arange(self._n_gen)
+        amp = self._a_rec ** k
+        phase = w[..., None] * (k * self._t_rec)
+        comb = (jnp.sum(amp * jnp.cos(phase), axis=-1) ** 2
+                + jnp.sum(amp * jnp.sin(phase), axis=-1) ** 2)
+        return (re ** 2 + im ** 2) * comb
+
+    def Gamma_hat(self, omega):
+        """``|FT[Gamma]|(omega)``."""
+        return jnp.sqrt(self.Gamma_hat_sq(omega))
+
+    def R_Gamma(self, lag):
+        return _recurring_split_normal_R_Gamma(
+            lag, self._sigma_em, self._tau_plat, self._sigma_dec,
+            self._t_rec, self._a_rec, n_gen=self._n_gen)
+
+    def r_gamma_jax(self, theta_env, lag):
+        return _recurring_split_normal_R_Gamma(
+            lag, theta_env[0], theta_env[1], theta_env[2], theta_env[3],
+            theta_env[4], n_gen=self._n_gen)
+
+    def support_from_bounds(self, upper_fn):
+        return ((self._n_gen - 1) * upper_fn("t_rec", self._t_rec)
+                + upper_fn("tau_plat", self._tau_plat)
+                + 4.0 * np.hypot(upper_fn("sigma_em", self._sigma_em),
+                                 upper_fn("sigma_dec", self._sigma_dec)))
+
+    def kernel_support(self) -> float:
+        """Last generation's lag plus one generation's support."""
+        return ((self._n_gen - 1) * self._t_rec + self._tau_plat
+                + 4.0 * float(np.hypot(self._sigma_em, self._sigma_dec)))
 
 
 # ── Logistic plateau JAX helper ──────────────────────────────────────────────
