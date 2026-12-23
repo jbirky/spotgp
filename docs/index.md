@@ -47,6 +47,7 @@ A paper describing the software is in preparation; citation metadata is kept in
 self
 tutorials/installation
 tutorials/quickstart
+kernel_builder
 ```
 
 ```{toctree}

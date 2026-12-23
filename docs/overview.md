@@ -72,6 +72,7 @@ Built-in envelopes:
 | `ExponentialEnvelope` | `tau_spot` | Analytic `Gamma_hat`, `R_Gamma` |
 | `ExponentialPlateauEnvelope` | `tau_em`, `tau_plat`, `tau_dec` | Exponential rise, plateau and exponential decay of the spot radius (Birky et al. three-parameter profile); analytic `Gamma_hat` and `R_Gamma` |
 | `SplitNormalPlateauEnvelope` | `sigma_em`, `tau_plat`, `sigma_dec` | Gaussian rise, plateau and Gaussian decay of `Gamma`; smooth, and close to the skew-normal for `tau_plat = 0`; analytic `Gamma_hat` and `R_Gamma` |
+| `RecurringSplitNormalEnvelope` | `sigma_em`, `tau_plat`, `sigma_dec`, `t_rec`, `a_rec` (and fixed `n_gen`) | `n_gen` split-normal generations of one spot re-emerging at the same longitude every `t_rec`, each `a_rec` times the area of the last; `R_Gamma` has bumps at multiples of `t_rec`; analytic `Gamma_hat` and `R_Gamma` |
 
 #### `visibility.py` — Stellar visibility function
 

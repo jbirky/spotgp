@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>spotgp kernel builder</title>
+  <meta name="description"
+    content="Pick a spot envelope, visibility function and latitude distribution, watch the simulated star, its light curve and GP kernel, and copy the spotgp code that builds the same kernel.">
+  <!-- Embedded in the spotgp docs (docs/kernel_builder.md) in an iframe, and works as a page of its own.
+       Look and star renderer follow birky.net/research/starspot-gp.html. -->
+  <script>
+    (function () {
+      var r = document.documentElement, t = null;
+      try { if (window.self !== window.top) r.classList.add('embed') } catch (e) { r.classList.add('embed') }
+      try { t = window.parent !== window ? window.parent.document.documentElement.dataset.theme : null } catch (e) { }
+      if (t !== 'light' && t !== 'dark') { try { t = localStorage.getItem('spotgp-builder-mode') } catch (e) { } }
+      if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      r.dataset.theme = t;
+    })();
+  </script>
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;800&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet">
+  <style>
+    /* Instrument-panel look of birky.net: matte ground, one ink, red (blue in light mode) for active states only */
+    :root {
+      color-scheme: dark;
+      --bg: #1d1d1d;
+      --panel: #262626;
+      --ink: #efede8;
+      --dim: #929089;
+      --rule: #363635;
+      --red: #c4433c;
+      --code: #232323;
+      --c-kw: #e3a86b;
+      --c-st: #a3c585;
+      --c-nu: #d9a173;
+      --c-cl: #8bb8dc;
+      --c-cm: #7d7b75;
+      --c-kwarg: #c9b9e6
+    }
+
+    :root[data-theme=light] {
+      color-scheme: light;
+      --bg: #f2f1ed;
+      --panel: #e8e6e1;
+      --ink: #151515;
+      --dim: #66645f;
+      --rule: #d3d1cb;
+      --red: #205e93;
+      --code: #e9e7e2;
+      --c-kw: #8a4b08;
+      --c-st: #2f6f1f;
+      --c-nu: #9a4a00;
+      --c-cl: #205e93;
+      --c-cm: #85827b;
+      --c-kwarg: #6b3fa0
+    }
+
+    * {
+      box-sizing: border-box;
+      min-width: 0
+    }
+
+    html,
+    body {
+      margin: 0
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 'IBM Plex Sans', system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    a {
+      color: var(--red)
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--red);
+      outline-offset: 2px
+    }
+
+    h1 {
+      font-size: clamp(28px, 4vw, 40px);
+      line-height: 1.05;
+      letter-spacing: -.03em;
+      font-weight: 800;
+      margin: 0
+    }
+
+    h2 {
+      font-size: 20px;
+      line-height: 1.2;
+      letter-spacing: -.02em;
+      font-weight: 600;
+      margin: 0
+    }
+
+    p {
+      margin: 0
+    }
+
+    .dim {
+      color: var(--dim)
+    }
+
+    .lt {
+      font-weight: 300
+    }
+
+    .app {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 22px clamp(14px, 2.4vw, 32px) 30px;
+      display: grid;
+      gap: 22px 30px;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "hd" "viz" "ct" "code"
+    }
+
+    html.embed .app {
+      padding-top: 6px
+    }
+
+    .hd {
+      grid-area: hd;
+      display: grid;
+      gap: 8px
+    }
+
+    .lede {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      flex-wrap: wrap
+    }
+
+    /* in the docs the page around the iframe has the title and introduction */
+    html.embed .hd {
+      display: none
+    }
+
+    .seg {
+      display: flex;
+      flex-wrap: wrap;
+      border: 1px solid var(--rule)
+    }
+
+    .seg button {
+      font-size: 15px;
+      background: none;
+      color: var(--dim);
+      border: 0;
+      border-right: 1px solid var(--rule);
+      padding: 0 12px;
+      min-height: 34px;
+      cursor: pointer
+    }
+
+    .seg button:last-child {
+      border-right: 0
+    }
+
+    .seg button:hover {
+      color: var(--ink)
+    }
+
+    .seg button[aria-pressed=true] {
+      background: var(--ink);
+      color: var(--bg)
+    }
+
+    .btn {
+      font-size: 15px;
+      color: var(--dim);
+      background: none;
+      border: 1px solid var(--rule);
+      padding: 3px 12px;
+      min-height: 32px;
+      cursor: pointer
+    }
+
+    .btn:hover {
+      color: var(--ink)
+    }
+
+    .btn.ok {
+      color: var(--red);
+      border-color: var(--red)
+    }
+
+    /* figure */
+    .viz {
+      grid-area: viz;
+      display: grid;
+      gap: 8px;
+      align-content: start
+    }
+
+    .vh {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      align-items: center;
+      justify-content: space-between
+    }
+
+    .stat {
+      font-size: 14px;
+      font-variant-numeric: tabular-nums
+    }
+
+    .fig {
+      position: relative;
+      height: clamp(360px, 52vw, 560px)
+    }
+
+    .fig>svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%
+    }
+
+    .fig>svg[hidden],
+    .starv[hidden] {
+      display: none
+    }
+
+    .starv {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      grid-template-columns: minmax(0, .85fr) minmax(0, 1.25fr);
+      gap: clamp(12px, 2vw, 24px)
+    }
+
+    .stw {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      min-height: 0
+    }
+
+    #stc {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      max-height: calc(100% - 120px);
+      margin: 0 auto
+    }
+
+    .stb {
+      display: flex;
+      align-items: center;
+      gap: 8px 10px;
+      flex-wrap: wrap;
+      font-size: 14px
+    }
+
+    #sti {
+      width: 100%;
+      max-width: 260px;
+      height: 76px
+    }
+
+    #sts {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: ew-resize;
+      touch-action: none
+    }
+
+    @media(max-width:640px) {
+      .fig {
+        height: 680px
+      }
+
+      .starv {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr)
+      }
+    }
+
+    svg text {
+      font-family: inherit;
+      font-size: 13px;
+      fill: var(--dim)
+    }
+
+    svg .sh {
+      fill: var(--ink);
+      font-weight: 500
+    }
+
+    svg .ax {
+      stroke: var(--dim)
+    }
+
+    svg .gr {
+      stroke: var(--rule)
+    }
+
+    .lg {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 18px;
+      font-size: 14px
+    }
+
+    .lg:empty {
+      display: none
+    }
+
+    .li {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap
+    }
+
+    .cap {
+      font-size: 14px
+    }
+
+    /* controls */
+    .ct {
+      grid-area: ct;
+      display: grid;
+      gap: 18px 24px;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      align-content: start
+    }
+
+    .grp {
+      border-top: 1px solid var(--rule);
+      padding-top: 10px;
+      display: grid;
+      gap: 9px;
+      align-content: start
+    }
+
+    .gt {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--red)
+    }
+
+    select {
+      font: inherit;
+      font-size: 15px;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--rule);
+      border-radius: 0;
+      padding: 6px 8px;
+      width: 100%
+    }
+
+    select:disabled {
+      opacity: .45
+    }
+
+    .ds {
+      font-size: 14px;
+      line-height: 1.4;
+      min-height: 2.8em
+    }
+
+    .pv {
+      width: 100%;
+      height: 92px;
+      display: block
+    }
+
+    .pv text {
+      font-size: 11px
+    }
+
+    .rg {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: baseline;
+      column-gap: 10px;
+      font-size: 15px
+    }
+
+    .rg output {
+      font-weight: 500;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums
+    }
+
+    .rg.off {
+      opacity: .28;
+      pointer-events: none
+    }
+
+    .rg input {
+      grid-column: 1/-1;
+      width: 100%;
+      height: 24px;
+      margin: 0;
+      accent-color: var(--red)
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap
+    }
+
+    @media(min-width:1180px) {
+      .app {
+        grid-template-columns: minmax(0, 1fr) 360px;
+        grid-template-areas: "hd hd" "viz ct" "code ct"
+      }
+
+      .ct {
+        grid-template-columns: minmax(0, 1fr);
+        align-self: start;
+        border-left: 1px solid var(--rule);
+        padding-left: 22px
+      }
+    }
+
+    /* code */
+    .code {
+      grid-area: code;
+      display: grid;
+      gap: 10px;
+      align-content: start
+    }
+
+    .codeh {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-top: 1px solid var(--rule);
+      padding-top: 12px
+    }
+
+    .notes {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 6px;
+      font-size: 14px
+    }
+
+    .notes li {
+      border-left: 3px solid var(--rule);
+      padding: 2px 0 2px 10px
+    }
+
+    .notes li.warn,
+    .notes li.error {
+      border-left-color: var(--red)
+    }
+
+    .notes li.error {
+      color: var(--red)
+    }
+
+    pre.py {
+      margin: 0;
+      background: var(--code);
+      border: 1px solid var(--rule);
+      padding: 14px 16px;
+      overflow: auto;
+      font: 14px/1.55 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      tab-size: 4
+    }
+
+    .py .kw {
+      color: var(--c-kw)
+    }
+
+    .py .st {
+      color: var(--c-st)
+    }
+
+    .py .nu {
+      color: var(--c-nu)
+    }
+
+    .py .cl {
+      color: var(--c-cl)
+    }
+
+    .py .cm {
+      color: var(--c-cm);
+      font-style: italic
+    }
+
+    .py .ka {
+      color: var(--c-kwarg)
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <header class="hd">
+      <div class="lede">
+        <h1>Kernel builder</h1>
+      </div>
+      <p class="lt dim">Choose how spots grow and decay, how the star shows them and where they emerge. The simulated star,
+        its light curve and the GP kernel update as you go, and the code at the bottom builds the same kernel in spotgp.</p>
+    </header>
+
+    <section class="viz" aria-label="Simulated star and kernel">
+      <div class="vh">
+        <div class="seg" id="view" role="group" aria-label="Plot"><button type="button" data-v="star">star</button><button
+            type="button" data-v="kern">kernel</button><button type="button" data-v="psd">power spectrum</button></div>
+        <span class="stat dim" id="stat"></span>
+      </div>
+      <div class="fig">
+        <div class="starv" id="starv">
+          <div class="stw">
+            <canvas id="stc" role="img" aria-label="Animated stellar surface with spots"></canvas>
+            <div class="stb"><button type="button" class="btn" id="stp" aria-label="Pause animation"><span>pause</span></button><button
+                type="button" class="btn" id="reseed">new spots</button><span class="dim" id="stt"></span></div>
+            <canvas id="sti" role="img" aria-label="Side view: spin axis inclined by I to the line of sight"></canvas>
+          </div>
+          <svg id="sts" role="img" aria-label="Simulated light curve with a cursor at the time shown on the star; drag to move in time"></svg>
+        </div>
+        <svg id="chs" role="img" hidden></svg>
+      </div>
+      <div class="lg" id="lg" role="group" aria-label="Legend"></div>
+      <p class="cap dim" id="cap"></p>
+    </section>
+
+    <aside class="ct" id="ctl" aria-label="Model components">
+      <div class="grp">
+        <label class="gt" for="sel-envelope">Envelope</label>
+        <select id="sel-envelope" data-fam="envelope"></select>
+        <p class="ds dim" id="ds-envelope"></p>
+        <svg class="pv" id="pv-envelope" role="img" aria-label="Flux profile of one spot against time"></svg>
+        <div class="rgs" id="rg-envelope" style="display:grid;gap:8px"></div>
+      </div>
+      <div class="grp">
+        <label class="gt" for="sel-visibility">Visibility</label>
+        <select id="sel-visibility" data-fam="visibility"></select>
+        <p class="ds dim" id="ds-visibility"></p>
+        <div class="rgs" id="rg-visibility" style="display:grid;gap:8px"></div>
+      </div>
+      <div class="grp">
+        <label class="gt" for="sel-latitude">Latitudes</label>
+        <select id="sel-latitude" data-fam="latitude"></select>
+        <p class="ds dim" id="ds-latitude"></p>
+        <svg class="pv" id="pv-latitude" role="img" aria-label="Latitude distribution of spots"></svg>
+        <div class="rgs" id="rg-latitude" style="display:grid;gap:8px"></div>
+      </div>
+      <div class="grp">
+        <span class="gt">Spots</span>
+        <div class="rgs" id="rg-spot" style="display:grid;gap:8px"></div>
+        <div class="row"><button type="button" class="btn" id="reset">reset all</button><button type="button" class="btn"
+            id="mode" aria-label="Switch color mode"><span>light</span></button></div>
+      </div>
+    </aside>
+
+    <section class="code" aria-label="spotgp code">
+      <div class="codeh">
+        <h2>spotgp code</h2><button type="button" class="btn" id="copy"><span>copy</span></button>
+      </div>
+      <ul class="notes" id="notes"></ul>
+      <pre class="py"><code id="code"></code></pre>
+    </section>
+  </div>
+  <noscript>
+    <p style="padding:20px">The kernel builder needs JavaScript.</p>
+  </noscript>
+
+  <script src="spotsim.js"></script>
+  <script src="components.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const $ = q => document.querySelector(q), S = window.SpotSim, C = window.SpotComponents, root = document.documentElement;
+      const D2R = Math.PI / 180, TSPAN = 90, DT = 1 / 48, SPEED = 4;/* days of star time per second */
+      const KEY = 'spotgp-builder-v1', MODE_KEY = 'spotgp-builder-mode';
+      const FAM = { envelope: C.ENVELOPES, visibility: C.VISIBILITIES, latitude: C.LATITUDES };
+
+      /* ---------- state, kept between visits ---------- */
+      function sanitize(v) {
+        const s = C.defaultState(); if (!v || typeof v !== 'object') return s;
+        for (const f of ['envelope', 'visibility', 'latitude']) if (FAM[f].some(c => c.cls === v[f])) s[f] = v[f];
+        const num = (dst, src) => { if (src) for (const k in dst) if (typeof src[k] === 'number' && isFinite(src[k])) dst[k] = src[k] };
+        for (const c of C.ENVELOPES) num(s.env[c.cls], v.env && v.env[c.cls]);
+        for (const c of C.LATITUDES) num(s.lat[c.cls], v.lat && v.lat[c.cls]);
+        num(s.vis, v.vis); num(s.spot, v.spot);
+        return s;
+      }
+      let st; try { st = sanitize(JSON.parse(localStorage.getItem(KEY) || 'null')) } catch (e) { st = C.defaultState() }
+      const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)) } catch (e) { } };
+      let seed = 7, view = 'star', M = null, LC = null, FLUX = null, tt = 0, play = !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches), err = null;
+
+      /* ---------- formatting ---------- */
+      const SUP = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+      const p10 = k => k === 0 ? '1' : k === 1 ? '10' : '10' + String(k).split('').map(c => SUP[c]).join('');
+      const sci = v => { if (!v) return '0'; const e = Math.floor(Math.log10(Math.abs(v))), m = v / 10 ** e; return (Math.abs(m - 1) < 5e-3 ? '' : m.toFixed(1) + '×') + p10(e) };
+      const fmt = v => { const a = Math.abs(v); if (a === 0) return '0'; if (a >= 1e5 || a < 1e-2) return sci(v); return a >= 1000 ? Math.round(v).toLocaleString('en-US') : a >= 100 ? Math.round(v) + '' : a >= 10 ? +v.toFixed(1) + '' : +v.toFixed(2) + '' };
+      const fmtArg = (a, v) => { const d = a.step < 0.1 ? 2 : a.step < 1 ? 1 : 0, s = (v < 0 ? '−' : '') + Math.abs(v).toFixed(d); return a.unit === '°' ? s + '°' : a.unit ? s + ' ' + a.unit : s };
+      const nice = (lo, hi, k) => { const raw = (hi - lo) / k, e = 10 ** Math.floor(Math.log10(raw)), f = raw / e, stp = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * e, o = []; for (let v = Math.ceil(lo / stp) * stp; v <= hi + 1e-9 * Math.abs(hi || 1); v += stp)o.push(Math.abs(v) < stp * 1e-6 ? 0 : v); return o };
+      const css = n => getComputedStyle(root).getPropertyValue(n).trim();
+
+      /* ---------- SVG plotting ---------- */
+      function frame(svg, o) {
+        const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return null;
+        const m = Object.assign({ l: 62, r: 12, t: 22, b: 38 }, o.m || {}), x0 = m.l, x1 = W - m.r, y0 = m.t, y1 = H - m.b;
+        const tx = o.xlog ? Math.log10 : v => v, ty = o.ylog ? Math.log10 : v => v, xa = tx(o.x[0]), xb = tx(o.x[1]), ya = ty(o.y[0]), yb = ty(o.y[1]);
+        const X = v => x0 + (tx(v) - xa) / (xb - xa) * (x1 - x0), Y = v => y1 - (ty(v) - ya) / (yb - ya) * (y1 - y0);
+        const dec = ([a, b]) => { const o = []; for (let k = Math.ceil(Math.log10(a)); k <= Math.floor(Math.log10(b)); k++)o.push(10 ** k); return o };
+        let s = `<defs><clipPath id="cp-${svg.id}"><rect x="${x0}" y="${y0 - 2}" width="${x1 - x0}" height="${y1 - y0 + 4}"/></clipPath></defs>`;
+        const yt = o.ylog ? dec(o.y) : nice(o.y[0], o.y[1], o.yn || 4), xt = o.xlog ? dec(o.x) : nice(o.x[0], o.x[1], o.xn || 6);
+        for (const v of yt) { const y = Y(v).toFixed(1); s += `<line x1="${x0}" x2="${x1}" y1="${y}" y2="${y}" class="gr"/><text x="${x0 - 6}" y="${+y + 4}" text-anchor="end">${o.ylog ? p10(Math.round(Math.log10(v))) : (o.yf || fmt)(v)}</text>` }
+        s += `<line x1="${x0}" x2="${x1}" y1="${y1 + 2}" y2="${y1 + 2}" class="ax"/>`;
+        for (const v of xt) { const x = X(v).toFixed(1); s += `<line x1="${x}" x2="${x}" y1="${y1 + 2}" y2="${y1 + 6}" class="ax"/><text x="${x}" y="${y1 + 19}" text-anchor="middle">${o.xlog ? p10(Math.round(Math.log10(v))) : (o.xf || fmt)(v)}</text>` }
+        if (o.xl) s += `<text x="${x1}" y="${H - 3}" text-anchor="end">${o.xl}</text>`;
+        if (o.yl) s += `<text x="${x0 - 6}" y="${y0 - 9}" text-anchor="end">${o.yl}</text>`;
+        return { s, X, Y, x0, x1, y0, y1, W, H, clip: `clip-path="url(#cp-${svg.id})"` };
+      }
+      function path(xs, ys, X, Y, ok) {
+        let d = '', pen = false;
+        for (let i = 0; i < xs.length; i++) {
+          const good = isFinite(ys[i]) && (!ok || ok(xs[i], ys[i]));
+          if (!good) { pen = false; continue }
+          d += (pen ? 'L' : 'M') + X(xs[i]).toFixed(1) + ' ' + Y(ys[i]).toFixed(1); pen = true;
+        }
+        return d;
+      }
+      const legend = it => { $('#lg').innerHTML = it.map(([t, st]) => `<span class="li"><svg width="34" height="10" aria-hidden="true"><line x1="0" x2="34" y1="5" y2="5" style="${st}"/></svg>${t}</span>`).join('') };
+      const INK = 'stroke:var(--ink);stroke-width:2', DIMS = 'stroke:var(--dim);stroke-width:1.2', ACC = 'stroke:var(--red);stroke-width:1', DASH = 'stroke:var(--dim);stroke-width:1.4;stroke-dasharray:6 4';
+
+      /* ---------- controls ---------- */
+      function fillSelects() {
+        for (const f of Object.keys(FAM)) $('#sel-' + f).innerHTML = FAM[f].map(c => `<option value="${c.cls}">${c.name}</option>`).join('');
+      }
+      const rg = (fam, key, a, val, off) => `<label class="rg${off ? ' off' : ''}"><span>${a.label}</span><output id="o-${fam}-${key}">${fmtArg(a, val)}</output><input type="range" data-fam="${fam}" data-key="${key}" min="${a.min}" max="${a.max}" step="${a.step}" value="${val}"${off ? ' disabled' : ''}></label>`;
+      /* visibility sliders: rotation and geometry always (off when the class fixes them), then the class's own */
+      function visKeys(c) {
+        const own = c.keys.flatMap(k => k === 'u' ? ['u1', 'u2'] : [k]).filter(k => !['peq', 'kappa', 'inc', 'harmonics'].includes(k));
+        return ['peq', 'kappa', 'inc', ...own, 'harmonics'];
+      }
+      function buildControls() {
+        const ec = C.ENV[st.envelope], vc = C.VIS[st.visibility], latCls = vc.uniformOnly ? 'LatitudeDistributionFunction' : st.latitude, lc = C.LAT[latCls];
+        $('#sel-envelope').value = st.envelope; $('#sel-visibility').value = st.visibility; $('#sel-latitude').value = latCls;
+        $('#sel-latitude').disabled = !!vc.uniformOnly;
+        $('#ds-envelope').textContent = ec.desc; $('#ds-visibility').textContent = vc.desc; $('#ds-latitude').textContent = lc.desc;
+        $('#rg-envelope').innerHTML = ec.args.map(a => rg('env', a.py, a, st.env[ec.cls][a.py])).join('');
+        const vp = C.visParams(st);
+        $('#rg-visibility').innerHTML = visKeys(vc).map(k => {
+          const a = Object.assign({}, C.VIS_ARGS[k]); if (k === 'harmonics' && vc.maxHarmonics) a.max = vc.maxHarmonics;
+          const fixed = vc.fixed && k in vc.fixed; return rg('vis', k, a, fixed ? vc.fixed[k] : vp[k], fixed);
+        }).join('');
+        $('#rg-latitude').innerHTML = lc.args.map(a => rg('lat', a.py, a, st.lat[lc.cls][a.py], vc.uniformOnly)).join('');
+        $('#rg-spot').innerHTML = C.SPOT_ARGS.map(a => rg('spot', a.py, a, st.spot[a.py])).join('');
+      }
+      function argOf(fam, key) {
+        if (fam === 'env') return C.ENV[st.envelope].args.find(a => a.py === key);
+        if (fam === 'lat') return C.LAT[st.latitude].args.find(a => a.py === key);
+        if (fam === 'spot') return C.SPOT_ARGS.find(a => a.py === key);
+        return C.VIS_ARGS[key];
+      }
+      $('#ctl').addEventListener('input', e => {
+        const t = e.target; if (t.type !== 'range') return;
+        const fam = t.dataset.fam, key = t.dataset.key, v = +t.value;
+        if (fam === 'env') st.env[st.envelope][key] = v; else if (fam === 'lat') st.lat[st.latitude][key] = v; else if (fam === 'vis') st.vis[key] = v; else st.spot[key] = v;
+        $(`#o-${fam}-${key}`).textContent = fmtArg(argOf(fam, key), v);
+        sched();
+      });
+      $('#ctl').addEventListener('change', e => {
+        const t = e.target; if (t.tagName !== 'SELECT') return;
+        st[t.dataset.fam] = t.value; buildControls(); sched();
+      });
+
+      /* ---------- model ---------- */
+      let raf = 0;
+      const sched = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; compute(); paint() }) };
+      function compute() {
+        err = null;
+        try {
+          M = S.makeModel(C.simState(st));
+          if (!(M.kernel(0) > 0) || !isFinite(M.kernel(0))) throw new Error('These settings give an empty kernel.');
+          LC = S.simulate(M, { tspan: TSPAN, dt: DT, seed });
+          let m = 0; for (const v of LC.flux) m += v; m /= LC.flux.length;
+          FLUX = Float64Array.from(LC.flux, v => (v - m) * 1e6);
+        } catch (e) { err = e.message || String(e); M = null; LC = null; FLUX = null }
+        save();
+      }
+      const lagMax = () => Math.ceil(M.lagMax());
+
+      /* ---------- star ---------- */
+      let stGeo = null, stRaf = 0, stLast = 0, onScreen = true;
+      function drawStar() {
+        const c = $('#stc'); if (!c || !M) return;
+        const dpr = Math.min(2, devicePixelRatio || 1), W = c.clientWidth, H = c.clientHeight; if (!W || !H) return;
+        if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr) }
+        const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+        const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 / 1.35 - 3, red = css('--red') || '#c4433c', ink = css('--ink') || '#eee';
+        const vis = M.vis, ci = Math.cos(vis.inc), si = Math.sin(vis.inc);
+        /* south half of the spin axis, behind the star */
+        x.strokeStyle = red; x.globalAlpha = .55; x.lineWidth = 1.5; x.setLineDash([4, 3]); x.beginPath(); x.moveTo(cx, cy + R * si); x.lineTo(cx, cy + R * 1.3 * si); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+        /* photosphere, shaded with the limb-darkening law when the visibility has one */
+        const gd = x.createRadialGradient(cx, cy, 0, cx, cy, R), base = [242, 178, 82];
+        if (vis.ld) {
+          const [u1, u2] = vis.ld;
+          for (const r of [0, .3, .5, .65, .78, .88, .95, 1]) { const mu = Math.sqrt(Math.max(0, 1 - r * r)), I = Math.max(0, 1 - u1 * (1 - mu) - u2 * (1 - mu) ** 2), k = .55 + .5 * I; gd.addColorStop(r, `rgb(${base.map(v => Math.min(255, Math.round(v * k))).join(',')})`) }
+        } else { gd.addColorStop(0, '#f2b252'); gd.addColorStop(1, '#f2b252') }
+        x.fillStyle = gd; x.beginPath(); x.arc(cx, cy, R, 0, 6.2832); x.fill();
+        x.save(); x.beginPath(); x.arc(cx, cy, R, 0, 6.2832); x.clip();
+        /* latitude band edges, on the visible hemisphere */
+        if (M.lat.cls === 'UniformDoubleHemisphereBand') {
+          x.strokeStyle = 'rgba(60,25,5,.5)'; x.lineWidth = 1; x.setLineDash([3, 3]);
+          for (const d of [M.lat.p.min_lat_deg, M.lat.p.max_lat_deg]) for (const sg of [1, -1]) {
+            const ph = sg * d * D2R, sl = Math.sin(ph), cl = Math.cos(ph); let pen = false; x.beginPath();
+            for (let k = 0; k <= 180; k++) { const th = k / 180 * 6.2832, mu = ci * sl + si * cl * Math.cos(th); if (mu <= 0) { pen = false; continue } const X = cx + R * cl * Math.sin(th), Y = cy - R * (-ci * cl * Math.cos(th) + si * sl); pen ? x.lineTo(X, Y) : x.moveTo(X, Y); pen = true }
+            x.stroke();
+          }
+          x.setLineDash([]);
+        }
+        const amax = st.spot.alpha_max * D2R;
+        for (const s of LC.spots) {
+          const g = M.env.g(tt - s.t0); if (g < 4e-4) continue;
+          const sl = Math.sin(s.lat), cl = Math.cos(s.lat), ph = vis.omega(s.lat) * tt + s.lon, mu = ci * sl + si * cl * Math.cos(ph); if (mu <= 0) continue;
+          const px = cl * Math.sin(ph), py = -ci * cl * Math.cos(ph) + si * sl, r0 = R * Math.sin(amax * Math.sqrt(g)), X = cx + R * px, Y = cy - R * py;
+          x.save(); x.translate(X, Y); x.rotate(Math.atan2(-py, px)); x.scale(Math.max(mu, .12), 1);
+          const gr = x.createRadialGradient(0, 0, 0, 0, 0, r0), a = 1 - .7 * st.spot.fspot;
+          gr.addColorStop(0, `rgba(24,10,4,${.95 * a})`); gr.addColorStop(.62, `rgba(34,14,6,${.92 * a})`); gr.addColorStop(1, `rgba(90,40,12,${.55 * a})`);
+          x.fillStyle = gr; x.beginPath(); x.arc(0, 0, r0, 0, 6.2832); x.fill(); x.restore();
+        }
+        x.restore();
+        x.strokeStyle = css('--rule') || '#555'; x.lineWidth = 1; x.beginPath(); x.arc(cx, cy, R, 0, 6.2832); x.stroke();
+        /* equator: front half solid with the spin direction, back half dashed */
+        const ry = R * ci; x.lineWidth = 1.2; x.strokeStyle = ink;
+        x.globalAlpha = .3; x.setLineDash([3, 4]); x.beginPath(); x.ellipse(cx, cy, R, Math.abs(ry), 0, Math.PI, 2 * Math.PI); x.stroke(); x.setLineDash([]);
+        x.globalAlpha = .75; x.beginPath(); x.ellipse(cx, cy, R, Math.abs(ry), 0, 0, Math.PI); x.stroke(); x.globalAlpha = 1;
+        if (ry > 5) { const ax = cx + R * .34, ay = cy + ry * Math.sqrt(1 - .34 * .34); x.save(); x.translate(ax, ay); x.rotate(-Math.atan2(ry * (.34 / Math.sqrt(1 - .34 * .34)), R)); x.fillStyle = ink; x.globalAlpha = .85; x.beginPath(); x.moveTo(7, 0); x.lineTo(-3, -4); x.lineTo(-3, 4); x.closePath(); x.fill(); x.restore() }
+        /* spin axis through the star, the north end drawn in front */
+        x.strokeStyle = red; x.fillStyle = red; x.lineWidth = 1.5;
+        x.globalAlpha = .4; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(cx, cy + R * si); x.lineTo(cx, cy - R * si); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+        const ty = cy - R * 1.3 * si; x.beginPath(); x.moveTo(cx, cy - R * si); x.lineTo(cx, ty); x.stroke();
+        x.beginPath(); x.moveTo(cx, ty - 8); x.lineTo(cx - 4, ty + 1); x.lineTo(cx + 4, ty + 1); x.closePath(); x.fill();
+        x.font = '15px "IBM Plex Sans",sans-serif'; x.textBaseline = 'middle'; x.fillText('N', cx + 9, ty - 3);
+        if (ci > 0.02) { x.beginPath(); x.arc(cx, cy - R * si, 4, 0, 6.2832); x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 1; x.stroke() }
+        drawInc(dpr, red, ink);
+      }
+      function drawInc(dpr, red, ink) {
+        const ic = $('#sti'), iw = ic.clientWidth, ih = ic.clientHeight; if (!iw || !ih) return;
+        if (ic.width !== Math.round(iw * dpr) || ic.height !== Math.round(ih * dpr)) { ic.width = Math.round(iw * dpr); ic.height = Math.round(ih * dpr) }
+        const y = ic.getContext('2d'), dim = css('--dim') || '#999'; y.setTransform(dpr, 0, 0, dpr, 0, 0); y.clearRect(0, 0, iw, ih);
+        const ix = 10, iy = ih - 20, L = Math.min(iw * .34, ih - 30), I = M.vis.inc;
+        y.font = '13px "IBM Plex Sans",sans-serif';
+        y.lineWidth = 1.2; y.strokeStyle = dim; y.fillStyle = dim; y.beginPath(); y.moveTo(ix, iy); y.lineTo(ix + L, iy); y.stroke();
+        y.beginPath(); y.moveTo(ix + L + 5, iy); y.lineTo(ix + L - 2, iy - 3.5); y.lineTo(ix + L - 2, iy + 3.5); y.closePath(); y.fill();
+        y.fillText('to observer', ix + L + 10, iy + 4);
+        y.strokeStyle = red; y.lineWidth = 1.8; y.beginPath(); y.moveTo(ix, iy); y.lineTo(ix + L * Math.cos(I), iy - L * Math.sin(I)); y.stroke();
+        y.lineWidth = 1; y.strokeStyle = ink; y.beginPath(); y.arc(ix, iy, L * .45, -I, 0); y.stroke();
+        y.fillStyle = ink; y.fillText('I = ' + Math.round(I / D2R) + '°', ix, iy + 15);
+        y.fillStyle = red; y.fillText('spin axis', ix + L * Math.cos(I) + 6, Math.max(10, iy - L * Math.sin(I) + 4));
+      }
+      function drawLC() {
+        const sv = $('#sts'); if (!FLUX) { sv.innerHTML = ''; return }
+        let lo = Infinity, hi = -Infinity; for (const v of FLUX) { if (v < lo) lo = v; if (v > hi) hi = v }
+        if (!(hi > lo)) { lo = -1; hi = 1 } const pad = (hi - lo) * .08;
+        const F = frame(sv, { x: [0, TSPAN], y: [lo - pad, hi + pad], xl: 'days', yl: 'ppm', xn: 6, m: { t: 40 } }); if (!F) return;
+        let rms = 0; for (const v of FLUX) rms += v * v; rms = Math.sqrt(rms / FLUX.length);
+        let s = F.s + `<text class="sh" x="${F.x0}" y="13">simulated light curve<tspan dx="10" style="font-weight:300;fill:var(--dim)">rms ${fmt(rms)} ppm, no noise</tspan></text>`;
+        s += `<path d="${path(LC.t, FLUX, F.X, F.Y)}" fill="none" ${F.clip} style="stroke:var(--ink);stroke-width:1.1"/>`;
+        s += `<line id="stl" x1="0" x2="0" y1="${F.y0 - 4}" y2="${F.y1 + 2}" style="stroke:var(--red);stroke-width:1.5"/><circle id="std" r="4" cx="0" cy="0" style="fill:var(--red)"/>`;
+        sv.innerHTML = s; stGeo = F; cursor();
+      }
+      function cursor() {
+        const G = stGeo; if (!G || !FLUX) return; const l = $('#stl'), d = $('#std'); if (!l) return;
+        const i = Math.max(0, Math.min(FLUX.length - 1, Math.round(tt / DT))), xx = G.X(tt);
+        l.setAttribute('x1', xx); l.setAttribute('x2', xx); d.setAttribute('cx', xx); d.setAttribute('cy', G.Y(FLUX[i]));
+        $('#stt').textContent = 'day ' + tt.toFixed(1);
+      }
+      function frameLoop(now) {
+        stRaf = 0; if (view !== 'star' || !M) return;
+        if (play && onScreen && !document.hidden) { const dt = stLast ? Math.min(.1, (now - stLast) / 1000) : 0; tt += dt * SPEED; if (tt >= TSPAN) tt -= TSPAN }
+        stLast = now; drawStar(); cursor();
+        if (play && onScreen) stRaf = requestAnimationFrame(frameLoop);
+      }
+      const run = () => { if (!stRaf) { stLast = 0; stRaf = requestAnimationFrame(frameLoop) } };
+      const playUI = () => { const b = $('#stp'); b.querySelector('span').textContent = play ? 'pause' : 'play'; b.setAttribute('aria-label', play ? 'Pause animation' : 'Play animation') };
+      $('#stp').addEventListener('click', () => { play = !play; playUI(); run() });
+      $('#reseed').addEventListener('click', () => { seed++; compute(); paint() });
+      let drag = false;
+      const scrub = e => { if (!stGeo) return; const r = $('#sts').getBoundingClientRect(), G = stGeo; tt = Math.max(0, Math.min(TSPAN - 1e-6, (e.clientX - r.left - G.x0) / (G.x1 - G.x0) * TSPAN)); stLast = 0; drawStar(); cursor() };
+      $('#sts').addEventListener('pointerdown', e => { drag = true; $('#sts').setPointerCapture(e.pointerId); scrub(e) });
+      $('#sts').addEventListener('pointermove', e => { if (drag) scrub(e) });
+      $('#sts').addEventListener('pointerup', () => { drag = false });
+      if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es[0].isIntersecting; if (onScreen) run() }).observe($('#stc'));
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) run() });
+
+      /* ---------- kernel and power spectrum ---------- */
+      /* autocovariance of the simulated light curve, ppm^2 */
+      function acov(maxLag) {
+        const n = FLUX.length, K = Math.min(n - 1, Math.floor(maxLag / DT)), N = 1 << Math.ceil(Math.log2(2 * n)), re = new Float64Array(N), im = new Float64Array(N);
+        re.set(FLUX); S.fft(re, im, -1); for (let i = 0; i < N; i++) { re[i] = re[i] * re[i] + im[i] * im[i]; im[i] = 0 } S.fft(re, im, 1);
+        const lag = [], c = []; for (let k = 0; k <= K; k += 2) { lag.push(k * DT); c.push(re[k] / N / (n - k)) } return { lag, c };
+      }
+      function drawKern() {
+        const sv = $('#chs'); if (!M) { sv.innerHTML = ''; return }
+        const L = lagMax(), n = 900, lag = Float64Array.from({ length: n + 1 }, (_, i) => i * L / n), K = lag.map(t => M.kernel(t) * 1e12);
+        const E = lag.map(t => M.sigma_k ** 2 * M.env.R(t) * M.rot(0) * 1e12), A = acov(Math.min(L, TSPAN / 2));
+        let lo = Math.min(0, ...K, ...A.c), hi = Math.max(...K, ...A.c); const pad = (hi - lo) * .06;
+        const F = frame(sv, { x: [0, L], y: [lo - pad, hi + pad], xl: 'lag τ [days]', yl: 'ppm²' }); if (!F) return;
+        let s = F.s + `<line x1="${F.x0}" x2="${F.x1}" y1="${F.Y(0)}" y2="${F.Y(0)}" style="stroke:var(--dim);stroke-width:.8"/>`;
+        s += `<path d="${path(A.lag, A.c, F.X, F.Y)}" fill="none" ${F.clip} style="${ACC}"/>`;
+        s += `<path d="${path(lag, E, F.X, F.Y)}" fill="none" ${F.clip} style="${DASH}"/>`;
+        s += `<path d="${path(lag, K, F.X, F.Y)}" fill="none" ${F.clip} style="${INK}"/>`;
+        sv.innerHTML = s;
+        legend([['kernel K(τ)', INK], ['envelope term σ<sub>k</sub>² R<sub>Γ</sub>(τ) ⟨Σ h<sub>n</sub>|c<sub>n</sub>|²⟩', DASH], ['autocovariance of the light curve', ACC]]);
+      }
+      function drawPSD() {
+        const sv = $('#chs'); if (!M) { sv.innerHTML = ''; return }
+        const vis = M.vis, nmax = vis.orders[vis.orders.length - 1] || 1, fEq = 1 / vis.peq, fHi = Math.max(1, 1 - vis.kappa) * fEq * (nmax + 1.5);
+        const fLo = Math.min(fEq / 20, 1 / (8 * Math.max(M.env.width, 10)));
+        const F0 = [], NF = 1400; for (let i = 0; i <= NF; i++) F0.push(fLo * (fHi / fLo) ** (i / NF));
+        const wid = 1 / Math.max(1, M.env.lagWhere(1e-2)); for (const nd of M.nodes.filter((_, i) => i % 4 === 0)) for (let n = 1; n <= nmax; n++) for (let k = -4; k <= 4; k++) { const f = n * nd.om / (2 * Math.PI) + k * wid / 2; if (f > fLo && f < fHi) F0.push(f) }
+        F0.sort((a, b) => a - b);
+        const P = F0.map(f => M.psd(f) * 1e12);
+        /* periodogram of the light curve: 2 |F|^2 dt^2 / T, ppm^2 d */
+        const n = FLUX.length, N = 1 << Math.ceil(Math.log2(n)), re = new Float64Array(N), im = new Float64Array(N); re.set(FLUX); S.fft(re, im, -1);
+        const pf = [], pp = []; for (let k = 1; k < N / 2; k++) { const f = k / (N * DT); if (f < fLo || f > fHi) continue; pf.push(f); pp.push(2 * (re[k] * re[k] + im[k] * im[k]) * DT * DT / (n * DT)) }
+        const top = Math.max(...P, ...pp) * 3, bot = top * 1e-7;
+        const Fr = frame(sv, { x: [fLo, fHi], y: [bot, top], xlog: true, ylog: true, xl: 'frequency [1/day]', yl: 'ppm² d' }); if (!Fr) return;
+        let s = Fr.s;
+        for (let k = 1; k <= nmax; k++) { const xk = Fr.X(k * fEq); if (xk > Fr.x0 && xk < Fr.x1) s += `<line x1="${xk}" x2="${xk}" y1="${Fr.y0}" y2="${Fr.y0 + 8}" style="stroke:var(--red);stroke-width:1.5"/><text x="${xk + 4}" y="${Fr.y0 + 8}" style="fill:var(--red)">${k}/P<tspan dy="3" font-size="10">eq</tspan></text>` }
+        const pos = (x, y) => y > 0;
+        s += `<path d="${path(pf, pp, Fr.X, Fr.Y, pos)}" fill="none" ${Fr.clip} style="${ACC}"/>`;
+        s += `<path d="${path(F0, P, Fr.X, Fr.Y, pos)}" fill="none" ${Fr.clip} style="${INK}"/>`;
+        sv.innerHTML = s;
+        legend([['kernel power spectrum', INK], ['periodogram of the light curve', ACC]]);
+      }
+
+      /* ---------- previews ---------- */
+      function drawPreviews() {
+        const pe = $('#pv-envelope'), pl = $('#pv-latitude');
+        if (!M) { pe.innerHTML = pl.innerHTML = ''; return }
+        const E = M.env, g = E.grid; let a = 0, b = g.length - 1; while (a < b && g[a] < 1e-3) a++; while (b > a && g[b] < 1e-3) b--;
+        const t0 = E.lo + a * E.dt, t1 = E.lo + b * E.dt, n = 300, ts = Float64Array.from({ length: n + 1 }, (_, i) => t0 + (t1 - t0) * i / n), gs = ts.map(E.g);
+        let F = frame(pe, { x: [t0, t1], y: [0, 1.08], m: { l: 26, r: 6, t: 14, b: 26 }, yn: 1, xn: 4, xl: 'days', yf: v => v ? '1' : '0' });
+        if (F) pe.innerHTML = F.s + `<text x="${F.x0}" y="10">flux profile of one spot</text><path d="${path(ts, gs, F.X, F.Y)}L${F.X(t1)} ${F.Y(0)}L${F.X(t0)} ${F.Y(0)}Z" style="fill:var(--ink);fill-opacity:.12;stroke:var(--ink);stroke-width:1.5"/>`;
+        const ph = Float64Array.from({ length: 361 }, (_, i) => -90 + i / 2), pdf = ph.map(d => M.lat.pdf(d * D2R)), mx = Math.max(...pdf) || 1;
+        F = frame(pl, { x: [-90, 90], y: [0, 1.08], m: { l: 26, r: 6, t: 14, b: 26 }, yn: 1, xn: 4, xl: 'latitude', xf: v => v + '°', yf: v => v ? '1' : '0' });
+        if (F) pl.innerHTML = F.s + `<text x="${F.x0}" y="10">p(Φ), both hemispheres</text><path d="${path(ph, pdf.map(v => v / mx), F.X, F.Y)}L${F.X(90)} ${F.Y(0)}L${F.X(-90)} ${F.Y(0)}Z" style="fill:var(--ink);fill-opacity:.12;stroke:var(--ink);stroke-width:1.5"/>`;
+      }
+
+      /* ---------- code ---------- */
+      const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      function highlight(code) {
+        const re = /(#[^\n]*)|('[^'\n]*'|"[^"\n]*")|\b(import|from|as|None|True|False|def|return)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b([a-z_][a-z0-9_]*)(?==[^=])|\b(\d+\.?\d*(?:e-?\d+)?)\b/g;
+        return esc(code).replace(re, (m, cm, s, kw, cl, ka, nu) => cm ? `<span class="cm">${cm}</span>` : s ? `<span class="st">${s}</span>` : kw ? `<span class="kw">${kw}</span>` : cl ? `<span class="cl">${cl}</span>` : ka ? `<span class="ka">${ka}</span>` : `<span class="nu">${nu}</span>`);
+      }
+      let CODE = '';
+      function drawCode() {
+        CODE = C.codegen(st, { lagMax: M ? lagMax() : 60 });
+        $('#code').innerHTML = highlight(CODE);
+        const notes = C.notes(st); if (err) notes.unshift({ level: 'error', text: err });
+        $('#notes').innerHTML = notes.map(n => `<li class="${n.level}">${esc(n.text)}</li>`).join('');
+      }
+      $('#copy').addEventListener('click', () => {
+        const b = $('#copy'), done = ok => { b.querySelector('span').textContent = ok ? 'copied' : 'select and copy'; b.classList.toggle('ok', ok); setTimeout(() => { b.querySelector('span').textContent = 'copy'; b.classList.remove('ok') }, 1600) };
+        const fallback = () => { const r = document.createRange(); r.selectNodeContents($('#code')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); let ok = false; try { ok = document.execCommand('copy') } catch (e) { } done(ok) };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(CODE).then(() => done(true), fallback); else fallback();
+      });
+
+      /* ---------- painting ---------- */
+      const CAP = {
+        star: 'A simulated 90-day light curve at Kepler’s 30-minute cadence, without noise. Drag across the light curve to move the star in time.',
+        kern: 'The analytic kernel, as the code below computes it, with the envelope term that bounds it and the autocovariance of the 90-day light curve, which scatters around the kernel.',
+        psd: 'One-sided power spectrum of the kernel, with the periodogram of the 90-day light curve. Rotation harmonics n/P_eq are marked at the top.'
+      };
+      function paint() {
+        for (const b of document.querySelectorAll('#view button')) b.setAttribute('aria-pressed', b.dataset.v === view);
+        $('#starv').hidden = view !== 'star'; $('#chs').toggleAttribute('hidden', view === 'star');
+        $('#cap').textContent = CAP[view];
+        $('#stat').textContent = M ? `σₖ = ${sci(M.sigma_k)}  ·  ${LC.spots.length} spots  ·  K(0) = ${fmt(M.kernel(0) * 1e12)} ppm²` : '';
+        if (view === 'star') { legend([]); drawLC(); drawStar(); run() } else if (view === 'kern') drawKern(); else drawPSD();
+        $('#chs').setAttribute('aria-label', view === 'kern' ? 'Kernel against lag' : 'Power spectrum against frequency');
+        drawPreviews(); drawCode(); postHeight();
+      }
+      $('#view').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; view = b.dataset.v; paint() });
+      $('#reset').addEventListener('click', () => { st = C.defaultState(); seed = 7; tt = 0; buildControls(); compute(); paint() });
+
+      /* ---------- color mode: follows the docs theme when embedded there ---------- */
+      function setMode(m, keep) {
+        root.dataset.theme = m; $('#mode span').textContent = m === 'light' ? 'dark' : 'light';
+        if (keep) try { localStorage.setItem(MODE_KEY, m) } catch (e) { }
+        if (M) paint();
+      }
+      $('#mode').addEventListener('click', () => setMode(root.dataset.theme === 'light' ? 'dark' : 'light', true));
+      try {
+        const ph = window.parent !== window && window.parent.document.documentElement;
+        if (ph) new MutationObserver(() => { const t = ph.dataset.theme; if (t === 'light' || t === 'dark') setMode(t) }).observe(ph, { attributes: true, attributeFilter: ['data-theme'] });
+      } catch (e) { }
+
+      /* ---------- height for the docs iframe ---------- */
+      let lastH = 0;
+      function postHeight() { const h = Math.ceil($('.app').getBoundingClientRect().height) + 2;/* the content, not the iframe's viewport */ if (window.parent !== window && Math.abs(h - lastH) > 2) { lastH = h; window.parent.postMessage({ spotgpBuilderHeight: h }, '*') } }
+      if ('ResizeObserver' in window) new ResizeObserver(postHeight).observe(document.body);
+      let rz = 0; addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(paint) });
+
+      fillSelects(); buildControls(); setMode(root.dataset.theme); playUI(); compute(); paint();
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(paint);
+    })();
+  </script>
+</body>
+
+</html>
