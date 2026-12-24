@@ -31,7 +31,11 @@ no server:
 - **Visibility.** $|c_n(I,\Phi)|^2$ come from a 512-point DFT of the visibility
   over one rotation, as in `spotgp`'s numerical visibility classes.
 - **Latitudes.** The kernel averages over 64 Gauss–Legendre latitudes in each
-  piece of the support of $p(\Phi)$.
+  piece of the support of $p(\Phi)$. The two butterfly distributions are mirrored
+  in both hemispheres: *Butterfly lobes* puts Gaussians of width $\sigma$ at
+  $\pm\Phi_0$, and *Butterfly cycle* averages a Gaussian belt of width $\sigma$
+  drifting at a constant rate from the start latitude to the end latitude,
+  $p(\Phi) \propto \sum_\pm [\mathrm{erf}((\pm\Phi - \Phi_\mathrm{lo})/\sqrt{2}\sigma) - \mathrm{erf}((\pm\Phi - \Phi_\mathrm{hi})/\sqrt{2}\sigma)]$.
 - **Kernel.**
   $K(\tau) = \sigma_k^2 R_\Gamma(\tau) \sum_n h_n \langle |c_n|^2 \cos[n\,\omega(\Phi)\,\tau] \rangle_\Phi$,
   with $h_0 = 1$, $h_{n \geq 1} = 2$, $\omega(\Phi) = 2\pi(1 - \kappa \sin^2\Phi)/P_\mathrm{eq}$
@@ -45,6 +49,13 @@ no server:
 `tests/test_docs_builder.py` checks that every class and argument in the menus
 exists in `spotgp`, runs the generated code for every class, and compares the
 page's kernel with `AnalyticKernel`, to a few parts in $10^4$ of $K(0)$.
+
+`spotgp` has no butterfly class, so for those two the code defines one on
+`LatitudeDistributionFunction` (with the default `lat_range` of $\pm 90^\circ$
+and no free parameters), and `AnalyticKernel` integrates it on the same latitude
+nodes as the page. `LightcurveModel.from_spot_model` reads only `lat_range`, so
+a light curve simulated in `spotgp` from that model still places spots uniformly
+in latitude.
 
 Two choices give a different kernel in `spotgp` from the one the page draws, and
 the page says so under the code when they are selected:

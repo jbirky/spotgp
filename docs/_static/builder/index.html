@@ -729,10 +729,10 @@
         } else { gd.addColorStop(0, '#f2b252'); gd.addColorStop(1, '#f2b252') }
         x.fillStyle = gd; x.beginPath(); x.arc(cx, cy, R, 0, 6.2832); x.fill();
         x.save(); x.beginPath(); x.arc(cx, cy, R, 0, 6.2832); x.clip();
-        /* latitude band edges, on the visible hemisphere */
-        if (M.lat.cls === 'UniformDoubleHemisphereBand') {
+        /* latitude marks (band edges, butterfly lobes and cycle ends), on the visible hemisphere */
+        if (M.lat.marks.length) {
           x.strokeStyle = 'rgba(60,25,5,.5)'; x.lineWidth = 1; x.setLineDash([3, 3]);
-          for (const d of [M.lat.p.min_lat_deg, M.lat.p.max_lat_deg]) for (const sg of [1, -1]) {
+          for (const d of M.lat.marks) for (const sg of d ? [1, -1] : [1]) {
             const ph = sg * d * D2R, sl = Math.sin(ph), cl = Math.cos(ph); let pen = false; x.beginPath();
             for (let k = 0; k <= 180; k++) { const th = k / 180 * 6.2832, mu = ci * sl + si * cl * Math.cos(th); if (mu <= 0) { pen = false; continue } const X = cx + R * cl * Math.sin(th), Y = cy - R * (-ci * cl * Math.cos(th) + si * sl); pen ? x.lineTo(X, Y) : x.moveTo(X, Y); pen = true }
             x.stroke();
@@ -872,7 +872,7 @@
       /* ---------- code ---------- */
       const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       function highlight(code) {
-        const re = /(#[^\n]*)|('[^'\n]*'|"[^"\n]*")|\b(import|from|as|None|True|False|def|return)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b([a-z_][a-z0-9_]*)(?==[^=])|\b(\d+\.?\d*(?:e-?\d+)?)\b/g;
+        const re = /(#[^\n]*)|('[^'\n]*'|"""[\s\S]*?"""|"[^"\n]*")|\b(import|from|as|None|True|False|def|return|class|if)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b([a-z_][a-z0-9_]*)(?==[^=])|\b(\d+\.?\d*(?:e-?\d+)?)\b/g;
         return esc(code).replace(re, (m, cm, s, kw, cl, ka, nu) => cm ? `<span class="cm">${cm}</span>` : s ? `<span class="st">${s}</span>` : kw ? `<span class="kw">${kw}</span>` : cl ? `<span class="cl">${cl}</span>` : ka ? `<span class="ka">${ka}</span>` : `<span class="nu">${nu}</span>`);
       }
       let CODE = '';
@@ -907,8 +907,21 @@
       $('#reset').addEventListener('click', () => { st = C.defaultState(); seed = 7; tt = 0; buildControls(); compute(); paint() });
 
       /* ---------- color mode: follows the docs theme when embedded there ---------- */
+      /* when embedded, take the docs page's background behind the iframe as --bg */
+      function syncBg() {
+        root.style.removeProperty('--bg');
+        try {
+          const fe = window.frameElement; if (!fe) return;
+          const pw = fe.ownerDocument.defaultView;
+          for (let el = fe.parentElement; el; el = el.parentElement) {
+            const c = pw.getComputedStyle(el).backgroundColor;
+            if (c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c)) { root.style.setProperty('--bg', c); return }
+          }
+        } catch (e) { }
+      }
       function setMode(m, keep) {
         root.dataset.theme = m; $('#mode span').textContent = m === 'light' ? 'dark' : 'light';
+        syncBg();
         if (keep) try { localStorage.setItem(MODE_KEY, m) } catch (e) { }
         if (M) paint();
       }

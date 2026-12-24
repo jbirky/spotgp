@@ -1,8 +1,9 @@
 /*
  * components.js: the menus of the spotgp kernel builder and the code it writes.
  *
- * Every class offered here is one that spotgp exports, every argument name is
- * the class's own keyword, and codegen() turns a builder state into a snippet
+ * Every class offered here is one that spotgp exports, or (the butterfly
+ * latitudes) one the generated code defines on a spotgp base class; every
+ * argument name is the class's own keyword, and codegen() turns a builder state into a snippet
  * that runs as is.  tests/test_docs_builder.py checks the names against the
  * class signatures and executes the snippet for every class, so an API change
  * fails CI instead of breaking copied code.
@@ -81,6 +82,50 @@
     { cls: 'LatitudeDistributionFunction', name: 'Uniform', desc: 'Uniform in latitude over the whole star (spotgp’s default).', args: [] },
     { cls: 'UniformDoubleHemisphereBand', name: 'Bands', desc: 'Uniform within a band of latitudes, mirrored in both hemispheres.',
       args: [arg('min_lat_deg', 'band from', '°', 0, 89, 1, 10), arg('max_lat_deg', 'band to', '°', 1, 90, 1, 40)] },
+    /* butterfly distributions: spotgp has no class for these, so the code defines
+       one (define.lines) on top of LatitudeDistributionFunction.  Both keep the
+       default lat_range (-90°, 90°) and an empty param_dict, so AnalyticKernel
+       uses the same 64 Gauss-Legendre nodes as the page and the latitudes stay fixed. */
+    { cls: 'ButterflyLatitude', name: 'Butterfly lobes', desc: 'Gaussian lobes of width σ at latitudes ±Φ₀, as at one phase of an activity cycle.',
+      args: [arg('phi0_deg', 'lobe latitude Φ₀', '°', 0, 70, 1, 25), arg('sigma_deg', 'lobe width σ', '°', 3, 30, 0.5, 8)],
+      define: {
+        imports: [],
+        lines: [
+          'class ButterflyLatitude(LatitudeDistributionFunction):',
+          '    """Gaussian lobes of width sigma at latitudes +-phi0."""',
+          '',
+          '    def __init__(self, phi0_deg=25.0, sigma_deg=8.0):',
+          '        self.phi0 = np.deg2rad(phi0_deg)',
+          '        self.sigma = np.deg2rad(sigma_deg)',
+          '',
+          '    def __call__(self, phi):',
+          '        return (np.exp(-0.5 * ((phi - self.phi0) / self.sigma) ** 2)',
+          '                + np.exp(-0.5 * ((phi + self.phi0) / self.sigma) ** 2))',
+        ],
+      } },
+    { cls: 'MigratingButterflyLatitude', name: 'Butterfly cycle', desc: 'The spot belt drifts from the start latitude to the end latitude over a cycle at a constant emergence rate, with Gaussian scatter σ; p(Φ) is the cycle average.',
+      args: [arg('start_deg', 'cycle start', '°', 0, 70, 1, 35), arg('end_deg', 'cycle end', '°', 0, 70, 1, 5), arg('sigma_deg', 'belt width σ', '°', 2, 20, 0.5, 4)],
+      define: {
+        imports: ['from math import erf'],
+        lines: [
+          'class MigratingButterflyLatitude(LatitudeDistributionFunction):',
+          '    """Cycle average of a Gaussian belt (width sigma) drifting from',
+          '    start_deg to end_deg at a constant rate, in both hemispheres."""',
+          '',
+          '    def __init__(self, start_deg=35.0, end_deg=5.0, sigma_deg=4.0):',
+          '        self.lo, self.hi = np.deg2rad(sorted((start_deg, end_deg)))',
+          '        self.s = np.sqrt(2.0) * np.deg2rad(sigma_deg)',
+          '',
+          '    def _belt(self, phi):',
+          '        if self.hi - self.lo < 1e-6:  # no drift: one Gaussian belt',
+          '            return np.exp(-(((phi - self.lo) / self.s) ** 2))',
+          '        d = erf((phi - self.lo) / self.s) - erf((phi - self.hi) / self.s)',
+          '        return d * np.sqrt(np.pi) * self.s / (2 * (self.hi - self.lo))',
+          '',
+          '    def __call__(self, phi):',
+          '        return self._belt(phi) + self._belt(-phi)',
+        ],
+      } },
   ];
 
   const SPOT_ARGS = [
@@ -135,6 +180,10 @@
       out.push({ level: 'info', text: 'AnalyticKernel uses the small-spot coefficients for this class, so α_ref changes the simulated star but not the kernel. For finite spots in the kernel, use “Finite spots, limb darkened” with u₁ = u₂ = 0.' });
     if (state.latitude === 'UniformDoubleHemisphereBand' && !v.uniformOnly && state.vis.inc < 90)
       out.push({ level: 'warn', text: 'spotgp currently integrates this kernel over the northern band only (lat_range = (min, max)), so for I < 90° the copied code gives a different kernel from the one shown, which covers both hemispheres.' });
+    const lc = LAT[latClass(state)];
+    if (lc.define) out.push({ level: 'info', text: `spotgp has no butterfly class, so the code defines ${lc.cls} on LatitudeDistributionFunction. It sets p(Φ) only: LightcurveModel still places spots uniformly within lat_range.` });
+    if (state.latitude === 'MigratingButterflyLatitude' && !v.uniformOnly)
+      out.push({ level: 'info', text: 'The kernel is stationary, so it sees the cycle-averaged p(Φ); the simulated star draws its latitudes from that average too, without drift in time.' });
     if (v.uniformOnly) out.push({ level: 'info', text: 'The edge-on closed form fixes I = 90°, κ = 0 and uniform latitudes, so those controls are off.' });
     if (v.keys.includes('f0') && state.vis.f0 !== 1) out.push({ level: 'info', text: 'f₀ rescales the n = 0 term of the kernel only; the simulated star is the f₀ = 1 one.' });
     if (v.keys.includes('u') && state.vis.harmonics < 4) out.push({ level: 'info', text: 'Limb darkening puts power into higher harmonics: spotgp’s docs suggest n = 4–6.' });
@@ -162,9 +211,12 @@
     const envKw = ec.args.map(a => `${a.py}=${pyVal(a, e[a.py])}`);
     const visKw = vc.keys.map(k => k === 'u' ? `u=(${pyNum(vp.u1)}, ${pyNum(vp.u2)})` : `${k}=${pyVal(VIS_ARGS[k], vp[k])}`);
     const latKw = lc.args.map(a => `${a.py}=${pyVal(a, lp[a.py])}`);
-    const imports = [ec.cls, vc.cls, lc.cls, 'SpotEvolutionModel', 'AnalyticKernel'];
+    /* a class spotgp lacks is defined in the snippet, on LatitudeDistributionFunction */
+    const def = lc.define;
+    const imports = [ec.cls, vc.cls, def ? 'LatitudeDistributionFunction' : lc.cls, 'SpotEvolutionModel', 'AnalyticKernel'];
     const sa = Object.fromEntries(SPOT_ARGS.map(a => [a.py, a]));
     const lines = [
+      ...(def ? def.imports : []),
       'import numpy as np',
       'from spotgp import (',
       ...imports.map(c => `    ${c},`),
@@ -176,6 +228,7 @@
       `# Rotation and visibility: ${vc.name.toLowerCase()}`,
       call('visibility', vc.cls, visKw),
       '',
+      ...(def ? ['', ...def.lines, '', ''] : []),
       `# Spot latitudes: ${lc.name.toLowerCase()}`,
       call('latitudes', lc.cls, latKw),
       '',

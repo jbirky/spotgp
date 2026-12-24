@@ -190,12 +190,24 @@
 
   /* ---------- latitude distributions ----------
      pdf(phi) is unnormalized; intervals are the pieces of its support that the
-     kernel's latitude quadrature covers, each with 64 Gauss-Legendre nodes. */
+     kernel's latitude quadrature covers, each with 64 Gauss-Legendre nodes;
+     marks are latitudes [deg] the star drawing outlines. */
   const LATITUDES = {
-    LatitudeDistributionFunction: () => ({ pdf: () => 1, intervals: [[-PI / 2, PI / 2]] }),
+    LatitudeDistributionFunction: () => ({ pdf: () => 1, intervals: [[-PI / 2, PI / 2]], marks: [] }),
     UniformDoubleHemisphereBand: p => {
-      const lo = p.min_lat_deg * PI / 180, hi = p.max_lat_deg * PI / 180;
-      return { pdf: phi => (Math.abs(phi) > lo && Math.abs(phi) < hi) ? 1 : 0, intervals: [[-hi, -lo], [lo, hi]] };
+      const lo = p.min_lat_deg * D2R, hi = p.max_lat_deg * D2R;
+      return { pdf: phi => (Math.abs(phi) > lo && Math.abs(phi) < hi) ? 1 : 0, intervals: [[-hi, -lo], [lo, hi]], marks: [p.min_lat_deg, p.max_lat_deg] };
+    },
+    /* the butterfly classes the generated code defines (components.js) */
+    ButterflyLatitude: p => {
+      const c = p.phi0_deg * D2R, s = p.sigma_deg * D2R;
+      return { pdf: phi => Math.exp(-0.5 * ((phi - c) / s) ** 2) + Math.exp(-0.5 * ((phi + c) / s) ** 2), intervals: [[-PI / 2, PI / 2]], marks: [p.phi0_deg] };
+    },
+    MigratingButterflyLatitude: p => {
+      const lo = Math.min(p.start_deg, p.end_deg) * D2R, hi = Math.max(p.start_deg, p.end_deg) * D2R, s = Math.SQRT2 * p.sigma_deg * D2R;
+      const belt = phi => hi - lo < 1e-6 ? Math.exp(-(((phi - lo) / s) ** 2))
+        : (erf((phi - lo) / s) - erf((phi - hi) / s)) * Math.sqrt(PI) * s / (2 * (hi - lo));
+      return { pdf: phi => belt(phi) + belt(-phi), intervals: [[-PI / 2, PI / 2]], marks: [p.start_deg, p.end_deg] };
     },
   };
   function makeLatitude(cls, p) {
@@ -211,7 +223,7 @@
       while (b - a > 1) { const m = (a + b) >> 1; if (cdf[m] < y) a = m; else b = m }
       const f = cdf[b] > cdf[a] ? (y - cdf[a]) / (cdf[b] - cdf[a]) : 0.5; return xs[a] + f * (xs[b] - xs[a]);
     };
-    return { cls, p, pdf: d.pdf, intervals: d.intervals, sample };
+    return { cls, p, pdf: d.pdf, intervals: d.intervals, marks: d.marks, sample };
   }
 
   /* ---------- visibility functions ----------

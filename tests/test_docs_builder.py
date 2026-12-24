@@ -45,6 +45,15 @@ CASES = {
     **{v: {"visibility": v} for v in VISIBILITIES},
     "band_edge_on": {"latitude": "UniformDoubleHemisphereBand", "vis": {"inc": 90}},
     "band_inclined": {"latitude": "UniformDoubleHemisphereBand"},
+    "butterfly": {"latitude": "ButterflyLatitude"},
+    "butterfly_equator": {"latitude": "ButterflyLatitude",
+                          "lat": {"phi0_deg": 0, "sigma_deg": 10}},
+    "butterfly_cycle": {"latitude": "MigratingButterflyLatitude"},
+    "butterfly_cycle_reversed": {"latitude": "MigratingButterflyLatitude",
+                                 "lat": {"start_deg": 5, "end_deg": 40},
+                                 "vis": {"kappa": 0.3}},
+    "butterfly_cycle_no_drift": {"latitude": "MigratingButterflyLatitude",
+                                 "lat": {"start_deg": 20, "end_deg": 20}},
     "dc_scaled_f0": {"visibility": "DCScaledVisibilityFunction", "vis": {"f0": 0.5}},
     "even_harmonics_kappa": {"vis": {"kappa": 0.4, "inc": 30, "harmonics": 5}},
 }
@@ -91,6 +100,15 @@ def _params(cls_name):
     return set(inspect.signature(getattr(spotgp, cls_name).__init__).parameters)
 
 
+def _defined(c):
+    """Run a class the generated code defines (the butterfly latitudes)."""
+    ns = {}
+    exec("\n".join(c["define"]["imports"] + ["import numpy as np",
+         "from spotgp import LatitudeDistributionFunction"]
+         + c["define"]["lines"]), ns)
+    return ns[c["cls"]]
+
+
 def test_menus_cover_spotgp_exports(spec):
     assert [c["cls"] for c in spec["ENVELOPES"]] == ENVELOPES
     assert [c["cls"] for c in spec["VISIBILITIES"]] == VISIBILITIES
@@ -100,7 +118,15 @@ def test_classes_and_arguments_exist(spec):
     for fam in ("ENVELOPES", "LATITUDES"):
         for c in spec[fam]:
             names = {a["py"] for a in c["args"]}
-            assert names <= _params(c["cls"]), (c["cls"], names - _params(c["cls"]))
+            if "define" in c:
+                assert not hasattr(spotgp, c["cls"]), \
+                    f"spotgp now has {c['cls']}: import it instead of defining it"
+                cls = _defined(c)
+                assert issubclass(cls, spotgp.LatitudeDistributionFunction)
+                params = set(inspect.signature(cls.__init__).parameters)
+            else:
+                params = _params(c["cls"])
+            assert names <= params, (c["cls"], names - params)
     for c in spec["VISIBILITIES"]:
         assert set(c["keys"]) <= _params(c["cls"]), c["cls"]
     model_args = set(inspect.signature(spotgp.SpotEvolutionModel.__init__).parameters)
